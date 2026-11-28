@@ -38,6 +38,15 @@ interface LinkGatt : WatchTransport {
 
     /** Whether this connection has the service of [handle]: null while its services are not known (or a fake does not say). */
     fun serviceFound(handle: GetSetMode): Boolean? = null
+
+    /**
+     * Asks the phone's radio for the short connection interval ([fast]) or the power-saving one. It is a request only: the
+     * watch may refuse it or ask for its own interval later. False when it could not be asked (no link, a fake).
+     */
+    fun requestConnectionSpeed(fast: Boolean): Boolean = false
+
+    /** The connection interval the phone last reported for this connection, in ms; null while it reported none. */
+    fun connectionIntervalMs(): Double? = null
 }
 
 /**
@@ -87,6 +96,9 @@ class WatchLink internal constructor(
 
     /** This link's LifeLog and workout transfers: what runs, waits or failed on them is this watch's alone. */
     val transfers: LinkTransfers = LinkTransfers(this)
+
+    /** The short connection interval for the time of a transfer on this link, and the way back after it. */
+    val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt }, scope, busy = { transfers.busy })
 
     /** This link's notification texts: its watch's gate (`3D`, the MTU) and one text at a time, held while a transfer runs. */
     val notifications: LinkNotifications = LinkNotifications(this) { transfers.busy }
@@ -183,6 +195,8 @@ class WatchLink internal constructor(
         connection.setup.onLinkLost()
         // A LifeLog read in progress ends with the link (it must not run its setup on the next one).
         transfers.lifeLog.onLinkLost()
+        // A new connection starts with the interval the phone and the watch agree on then.
+        speed.onLinkLost()
     }
 
     /** A notification of this link's watch: a read that waits may take it as its answer. */

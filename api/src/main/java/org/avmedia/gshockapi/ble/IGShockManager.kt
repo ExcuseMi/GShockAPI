@@ -88,11 +88,20 @@ interface GShock {
 
     /** Turns notifications on for one characteristic; true when the descriptor write result came. Called by the link's setup job only. */
     suspend fun subscribe(characteristic: UUID): Boolean = false
+
+    /** Asks Android for the short connection interval ([fast]) or the power-saving one; false when it could not be asked. */
+    fun requestConnectionSpeed(fast: Boolean): Boolean = false
+
+    /** The connection interval Android last reported for this connection, in ms; null while it reported none. */
+    fun connectionIntervalMs(): Double? = null
 }
 
 class IGShockManager(
     context: Context,
 ) : GShock by GShockManagerImpl(context)
+
+/** Android reports the connection interval in units of 1.25 ms. */
+private const val INTERVAL_UNIT_MS = 1.25
 
 private class GShockManagerImpl(
     context: Context,
@@ -110,10 +119,41 @@ private class GShockManagerImpl(
     override var connectionState = ConnectionState.DISCONNECTED
     private lateinit var onConnected: OnConnectedType
 
+    /** The GATT of this connection, for the connection priority (not a queued GATT operation); null while there is none. */
+    @Volatile private var currentGatt: BluetoothGatt? = null
+
+    /** The interval Android last reported for this connection (ms); null before its first report. */
+    @Volatile private var intervalMs: Double? = null
+
     init {
         connectionObserver = ConnectionEventHandler()
         StandardHeartRate.control = { on -> streamHeartRate(on) }
+        // Every change of the connection parameters, whoever asked (the phone or the watch): one log line per new interval.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setConnectionParametersListener { _, interval, latency, timeout ->
+                val ms = interval * INTERVAL_UNIT_MS
+                if (ms != intervalMs) {
+                    org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                        "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(ms, latency, timeout / 100.0),
+                    )
+                }
+                intervalMs = ms
+            }
+        }
     }
+
+    /**
+     * Straight to Android, not through the request queue: the queue holds every later write until Android reports new
+     * parameters, and it reports none when the watch refuses or nothing changes.
+     */
+    @SuppressLint("MissingPermission")
+    override fun requestConnectionSpeed(fast: Boolean): Boolean {
+        val gatt = currentGatt ?: return false
+        val priority = if (fast) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
+        return runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+    }
+
+    override fun connectionIntervalMs(): Double? = intervalMs
 
     override fun initialize() {
         super.initialize()
@@ -261,6 +301,8 @@ private class GShockManagerImpl(
 
         close()
 
+        currentGatt = null
+        intervalMs = null
         readCharacteristicHolder = null
         writeCharacteristicHolder = null
         writeCharacteristicHolderNotifications = null
@@ -369,6 +411,8 @@ private class GShockManagerImpl(
                 }
             }
             connectionState = ConnectionState.DISCONNECTED
+            currentGatt = null
+            intervalMs = null
 
             readCharacteristicHolder = null
             writeCharacteristicHolder = null
@@ -386,6 +430,7 @@ private class GShockManagerImpl(
     @SuppressLint("NewApi", "MissingPermission")
     override fun isRequiredServiceSupported(gatt: BluetoothGatt): Boolean {
         Timber.i("isRequiredServiceSupported called, services found: ${gatt.services.size}")
+        currentGatt = gatt
         initCharacteristicsMap(gatt)
 
         gatt.getService(CasioConstants.WATCH_FEATURES_SERVICE_UUID)?.apply {

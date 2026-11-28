@@ -14,9 +14,11 @@ import org.avmedia.gshockapi.casio.WatchChannel
 import org.avmedia.gshockapi.casio.WatchLink
 import org.avmedia.gshockapi.casio.WatchQueue
 import org.avmedia.gshockapi.casio.WatchTransport
+import org.avmedia.gshockapi.link.LinkGatt
 import org.avmedia.gshockapi.log.TestLog
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,10 +36,21 @@ private class SlowLinkWatch(private val prepMs: Long = 10_000L) : WatchTransport
     @Volatile private var busyAnswers = 0
     @Volatile private var sixSeen = 0
 
+    /** One connection event now; a test shortens it when the phone asked for the short interval. */
+    @Volatile var eventMs = EVENT_MS
+
     private fun later(block: () -> Unit) {
         scope.launch {
-            delay(EVENT_MS)
+            delay(eventMs)
             block()
+        }
+    }
+
+    /** The link changes to [ms] per event after [afterMs] (a connection update takes a few events of the old interval). */
+    fun changeEvent(ms: Long, afterMs: Long) {
+        scope.launch {
+            delay(afterMs)
+            eventMs = ms
         }
     }
 
@@ -53,7 +66,7 @@ private class SlowLinkWatch(private val prepMs: Long = 10_000L) : WatchTransport
     private fun drsp(vararg b: Int) = H5600HealthIO.onDrsp(b.joinToString(" ") { "%02X".format(it) })
 
     override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean {
-        delay(if (channel.withResponse) 2 * EVENT_MS else EVENT_MS)
+        delay(if (channel.withResponse) 2 * eventMs else eventMs)
         val f = frame.map { it.toInt() and 0xFF }
         when (channel) {
             WatchChannel.READ_REQUEST -> {
@@ -92,6 +105,7 @@ class LifeLogReadSpeedTest {
     init { TestLog.install() }
 
     private val savedQueue = WatchLink.queue
+    private val savedGatt = WatchLink.link.gatt
 
     @Before fun install() {
         H5600HealthIO.stepCounterSupported = { true }
@@ -104,6 +118,7 @@ class LifeLogReadSpeedTest {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
         H5600HealthIO.readyWaitMs = 60_000L
         WatchLink.queue = savedQueue
+        WatchLink.link.gatt = savedGatt
         singleSetup.reset()
     }
 
@@ -124,6 +139,54 @@ class LifeLogReadSpeedTest {
         assertEquals("only the step goal and the watch condition are read", listOf(0x43, 0x28), watch.reads.toList())
         // Old code: 12 reads and 6 echoes per attempt (about 14 s), the first attempt given up before the watch was ready.
         assertTrue("read took $seconds s", seconds < 22.0)
+    }
+
+    /**
+     * Field log: every round trip of the read took two events of the long interval (0.78 s) until the watch changed to its
+     * short one some 12 s after the handshake; a read on a link that was still short took 5 s instead of 30 s. The read asks
+     * the phone for the short interval before its first request, and its log line says where the time went.
+     */
+    @Test fun theReadAsksForTheShortIntervalFirstAndIsFastOnceThePhoneGaveIt() = runBlocking {
+        val watch = SlowLinkWatch(prepMs = 2_000L)
+        install(watch)
+        val asked = CopyOnWriteArrayList<String>()
+        WatchLink.link.gatt = object : LinkGatt {
+            override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = watch.write(channel, frame)
+
+            override fun requestConnectionSpeed(fast: Boolean): Boolean {
+                asked += "fast=$fast after ${watch.reads.size} reads"
+                // Six events of the long interval until the new one counts.
+                if (fast) watch.changeEvent(15L, afterMs = 6 * SlowLinkWatch.EVENT_MS)
+                return true
+            }
+
+            override fun connectionIntervalMs(): Double = watch.eventMs.toDouble()
+        }
+        singleSetup.onWatchSetupDone()
+        val started = System.currentTimeMillis()
+        H5600HealthIO.request(peek = true)
+        val seconds = (System.currentTimeMillis() - started) / 1000.0
+        val lines = TestLog.recentEvents()
+        println("LifeLog read with the short interval asked: $seconds s\n" + lines.filter { it.contains("Link") || it.contains("phases") }.joinToString("\n"))
+        assertEquals("asked once, before the first read", listOf("fast=true after 0 reads"), asked.toList())
+        assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog read (now 390 ms)") })
+        val phases = lines.single { it.contains("LifeLog phases (done): ") }
+        assertTrue(phases, Regex("""(wait \d+[.,]\d s, )?setup \d+[.,]\d s, ready \d+[.,]\d s \(\d+ polls?\), handshake \d+[.,]\d s, data \d+[.,]\d s \(0 packets, 0 blocks\), end \d+[.,]\d s; link (390|15) ms to 15 ms""").containsMatchIn(phases))
+        // The same watch on the long interval all the way takes about 11 s here (its 2 s of preparing, the round trips and,
+        // after another read, the 3 s of quiet before a transfer starts, during which the link already changes).
+        assertTrue("read took $seconds s", seconds < 8.0)
+    }
+
+    /** A phone that cannot ask (no link object, an old Android): the read runs as before. */
+    @Test fun aRefusedRequestForTheShortIntervalChangesNothing() = runBlocking {
+        val watch = SlowLinkWatch(prepMs = 1_000L)
+        install(watch)
+        singleSetup.onWatchSetupDone()
+        assertNotNull(H5600HealthIO.request(peek = true))
+        val lines = TestLog.recentEvents()
+        assertTrue(lines.toString(), lines.any { it.contains("Link: the short interval could not be asked for the LifeLog read (now interval unknown)") })
+        assertTrue(lines.toString(), lines.any { it.contains("LifeLog phases (done): ") })
+        assertEquals(listOf(0x43, 0x28), watch.reads.toList())
     }
 
     /** Without `47 01` the read is left out on this link: no setup replay (it took the connection setup's answers). */

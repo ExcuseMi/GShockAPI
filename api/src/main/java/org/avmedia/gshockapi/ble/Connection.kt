@@ -41,6 +41,10 @@ object Connection {
         override suspend fun subscribe(characteristic: UUID): Boolean = bleManager?.subscribe(characteristic) == true
 
         override fun serviceFound(handle: GetSetMode): Boolean? = this@Connection.serviceFound(handle)
+
+        override fun requestConnectionSpeed(fast: Boolean): Boolean = bleManager?.requestConnectionSpeed(fast) == true
+
+        override fun connectionIntervalMs(): Double? = bleManager?.connectionIntervalMs()
     }
 
     init {

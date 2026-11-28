@@ -108,6 +108,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
         /** The link dropped during this attempt. */
         @Volatile var lost = false
+
+        /** Where this attempt's time went; set when the attempt starts, read and written under the reader's lock. */
+        var phases: LifeLogPhases? = null
     }
 
     /** Runs after every decoded read with its `0x28` answer: starts the workout download (its own job, after this one). */
@@ -152,6 +155,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     /** When the running request started, for the read time in the app log. */
     @Volatile private var requestStartedMs = 0L
+
+    /** The request's first attempt has started (a later one does not count the wait for the link again). */
+    @Volatile private var firstAttemptDone = false
+
+    /** This request asked for the short connection interval and has not given it back yet. */
+    private var speedHeld = false
 
     /** Whether this link's watch has the LifeLog (its own model, not the single-watch one); a test seam. */
     @Volatile
@@ -209,9 +218,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         }
         lastError = null
         workoutsTried = false
+        firstAttemptDone = false
         requestStartedMs = System.currentTimeMillis()
         try {
             if (!watchSetupReady()) return StepCounterData.unavailable()
+            // The short connection interval for the read (it ran at 0.8 s per round trip on the long one); see [TransferLinkSpeed].
+            link.speed.begin("LifeLog read")
+            speedHeld = true
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time.
             return when (val out = link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { runAttempts(peek, this) }.await()) {
@@ -225,10 +238,18 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 }
             }
         } finally {
+            if (speedHeld) {
+                speedHeld = false
+                link.speed.end()
+            }
             _status.value = null
             synchronized(lock) { requestRunning = false }
         }
     }
+
+    /** The first attempt of a request counts its wait for the link (the quiet after another job, a job before it). */
+    private fun firstAttemptAskedMs(attemptStartedMs: Long): Long =
+        if (firstAttemptDone) attemptStartedMs else requestStartedMs.also { firstAttemptDone = true }
 
     /** True when no request was running: this one runs now. */
     private fun claimRequest(): Boolean =
@@ -291,7 +312,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     /** One attempt: setup, START, polls, then the data. restart = true when the watch stopped answering. */
     private suspend fun runAttempt(zone: ZoneId, peek: Boolean, job: JobScope): AttemptOutcome {
         val transfer = Transfer(syncFor(peek), zone)
-        synchronized(lock) { active = transfer }
+        val attemptStartedMs = System.currentTimeMillis()
+        // The wait for the link belongs to the first attempt only.
+        val phases = LifeLogPhases(askedMs = firstAttemptAskedMs(attemptStartedMs), startedMs = attemptStartedMs)
+        val linkBefore = link.gatt.connectionIntervalMs()
+        var outcome = "ended"
+        synchronized(lock) {
+            transfer.phases = phases
+            active = transfer
+        }
         try {
             Timber.i("H5600: LifeLog attempt start (peek=$peek, zone=$zone)")
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read starts (peek=$peek)")
@@ -309,9 +338,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
             // The official app and the Python script write START before the first poll. The watch
             // acknowledges it on DRSP once it is ready. Without this write the first poll gets no reply.
+            synchronized(lock) { phases.setupDone(System.currentTimeMillis()) }
             send(job, H5600Write(H5600Channel.DRSP, H5600LifeLogSync.START))
 
             for (write in synchronized(lock) { transfer.sync.start() }) {
+                synchronized(lock) { phases.pollSent() }
                 send(job, write)
             }
 
@@ -326,6 +357,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 } finally {
                     watchdog.cancel()
                 }
+            outcome = when {
+                transfer.lost -> "link lost"
+                transfer.silent -> "not ready"
+                transfer.stalled -> "stalled"
+                !completed -> "timed out"
+                else -> "done"
+            }
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             if (transfer.silent) {
                 return AttemptOutcome(StepCounterData.unavailable(), restart = true)
@@ -369,7 +407,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             return AttemptOutcome(decoded, restart = false)
         } finally {
             setupWaiting = false
-            synchronized(lock) { active = null }
+            val line = synchronized(lock) {
+                active = null
+                if (transfer.lost) outcome = "link lost"
+                phases.line(System.currentTimeMillis(), outcome, linkBefore, link.gatt.connectionIntervalMs())
+            }
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(line)
             link.connection.setup.onTransferEnded()
             transfer.setupReplies.close()
             transfer.outbox.close()
@@ -444,6 +487,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 Timber.w("H5600: watch busy, retry #$notReady")
                 delay(POLL_REPLY_TIMEOUT_MS.milliseconds)
             }
+            synchronized(lock) { transfer.phases?.pollSent() }
             transfer.outbox.trySend(H5600Write(H5600Channel.CONVOY, byteArrayOf(0x00, 0x00, 0x00)))
         }
     }
@@ -557,6 +601,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         transfer.convoyReplies.trySend(Unit)
                         transfer.notifications += bytes
                         transfer.bulkCount++
+                        if (bytes.firstOrNull() == BULK_PREFIX_BYTE) transfer.phases?.packet()
                         if (bytes.firstOrNull() != BULK_PREFIX_BYTE || transfer.bulkCount % BULK_LOG_EVERY == 0) {
                             Timber.d("H5600: CONVOY <- ${hex(bytes, HEX_PREVIEW_BYTES)} (${bytes.size} B, #${transfer.bulkCount})")
                         }
@@ -569,7 +614,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                             Timber.i("H5600: announced index 0x${index.toString(16)} length $length")
                         }
                         if (bytes.size >= 3 && bytes[0] == 0x07.toByte() && bytes[1] == 0x2E.toByte()) {
-                            transfer.confirmed += bytes[2].toInt() and 0xFF
+                            if (transfer.confirmed.add(bytes[2].toInt() and 0xFF)) transfer.phases?.blockConfirmed()
                             transfer.confirmedNotifications = transfer.notifications.size
                         }
                     }
@@ -580,7 +625,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         transfer.setupReplies.trySend(bytes)
                     }
                 }
+                val wasPolling = transfer.sync.isPolling
+                val wasInData = transfer.sync.isTransferring
                 val next = transfer.sync.onMessage(channel, bytes)
+                transfer.phases?.let { p ->
+                    val now = transfer.lastActivityMs
+                    if (wasPolling && !transfer.sync.isPolling) p.ready(now)
+                    if (!wasInData && transfer.sync.isTransferring) p.dataStarts(now)
+                    if (transfer.sync.isFinished) p.ended(now)
+                }
                 // While polling, the watchdog owns the poll timing. The busy re-polls scheduled by
                 // the sync would duplicate it, so they are dropped here.
                 val pending = if (transfer.sync.isPolling) next.filter { it.delayMs == 0L } else next
