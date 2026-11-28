@@ -163,6 +163,18 @@ private class GShockManagerImpl(
         return runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
     }
 
+    /** The BLE library's own log from debug up: only its connection state line is used, for the status of a disconnect. */
+    override fun getMinLogPriority(): Int = android.util.Log.DEBUG
+
+    /**
+     * The library's observer gives a reduced reason ("link loss" for every drop of an auto-connect link); its log line has
+     * the status Android reported (0x13 the watch hung up, 0x08 supervision timeout, 0x16 the phone did it).
+     */
+    override fun log(priority: Int, message: String) {
+        val status = DisconnectReason.statusOfDisconnect(message) ?: return
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(DisconnectReason.line(status, intervalMs, latencyEvents, timeoutUnits))
+    }
+
     override fun connectionIntervalMs(): Double? = intervalMs
 
     override fun connectionLatency(): Int? = latencyEvents
