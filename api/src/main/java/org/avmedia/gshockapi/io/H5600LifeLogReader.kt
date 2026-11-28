@@ -227,7 +227,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             speedHeld = true
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time.
-            return when (val out = link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { runAttempts(peek, this) }.await()) {
+            return when (val out = link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.ask("LifeLog transfer"); runAttempts(peek, this) }.await()) {
                 is JobOutcome.Done -> out.value
                 is JobOutcome.Failed -> {
                     lastError =

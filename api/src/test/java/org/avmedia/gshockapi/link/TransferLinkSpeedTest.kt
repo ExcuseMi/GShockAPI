@@ -40,14 +40,13 @@ class TransferLinkSpeedTest {
         assertEquals(listOf("Link: short interval asked for the LifeLog read (now 390 ms)"), lines.toList())
     }
 
-    @Test fun aLinkThatIsShortAlreadyIsNotAskedAgain() {
+    /** The watch slows a short link down by itself seconds later (field log 0.1.205), so a short link is asked too. */
+    @Test fun aLinkThatIsShortAlreadyIsStillAsked() {
         val radio = Radio(interval = 30.0)
         val s = speed(radio)
         s.begin("LifeLog read")
-        s.end()
-        runBlocking { delay(250) }
-        assertEquals(emptyList<String>(), radio.asked.toList())
-        assertEquals(listOf("Link: already at 30 ms for the LifeLog read, nothing asked"), lines.toList())
+        assertEquals(listOf("fast"), radio.asked.toList())
+        assertEquals(listOf("Link: short interval asked for the LifeLog read (now 30 ms)"), lines.toList())
     }
 
     /** The watch asked for its long interval again by itself (as before this existed): the phone asks nothing. */
@@ -86,10 +85,10 @@ class TransferLinkSpeedTest {
         delay(100)
         s.begin("LifeLog read")
         delay(250)
-        assertEquals("the first read's check ended with the second read's start", listOf("fast"), radio.asked.toList())
+        assertEquals("the first read's check ended with the second read's start", listOf("fast", "fast"), radio.asked.toList())
         s.end()
         delay(400)
-        assertEquals(listOf("fast", "slow"), radio.asked.toList())
+        assertEquals(listOf("fast", "fast", "slow"), radio.asked.toList())
     }
 
     /** A workout read still runs when the wait is over (it sets the interval itself): the check comes again after it. */

@@ -168,7 +168,7 @@ class LifeLogReadSpeedTest {
         val seconds = (System.currentTimeMillis() - started) / 1000.0
         val lines = TestLog.recentEvents()
         println("LifeLog read with the short interval asked: $seconds s\n" + lines.filter { it.contains("Link") || it.contains("phases") }.joinToString("\n"))
-        assertEquals("asked once, before the first read", listOf("fast=true after 0 reads"), asked.toList())
+        assertEquals("asked at the start and again when the transfer starts, both before the first read", listOf("fast=true after 0 reads", "fast=true after 0 reads"), asked.toList())
         assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog read (now 390 ms)") })
         val phases = lines.single { it.contains("LifeLog phases (done): ") }
         assertTrue(phases, Regex("""(wait \d+[.,]\d s, )?setup \d+[.,]\d s, ready \d+[.,]\d s \(\d+ polls?\), handshake \d+[.,]\d s, data \d+[.,]\d s \(0 packets, 0 blocks\), end \d+[.,]\d s; link (390|15) ms to 15 ms""").containsMatchIn(phases))

@@ -32,17 +32,22 @@ class TransferLinkSpeed internal constructor(
     private var asked = false
     private var generation = 0L
 
-    /** A transfer starts: the short interval is asked for, unless the link has it already. */
+    /** A transfer starts: the short interval is asked for. */
     fun begin(what: String) {
         synchronized(lock) {
             holders++
             generation++
         }
+        ask(what)
+    }
+
+    /**
+     * Asks for the short interval now, also when the link reports it already: the watch goes back to its long interval
+     * by itself seconds after a transfer (field log 0.1.205: 30 ms at the check, 390 ms 1 s later, so a skipped ask cost
+     * the whole read). Called at [begin] and again when the transfer really starts, after any wait for the link.
+     */
+    fun ask(what: String) {
         val now = gatt().connectionIntervalMs()
-        if (now != null && now <= SHORT_MS) {
-            log("Link: already at ${text(now)} for the $what, nothing asked")
-            return
-        }
         val ok = gatt().requestConnectionSpeed(fast = true)
         if (ok) synchronized(lock) { asked = true }
         log(
