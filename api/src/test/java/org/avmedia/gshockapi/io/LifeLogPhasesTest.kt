@@ -71,4 +71,23 @@ class LifeLogPhasesTest {
         p.ready(9_000)
         assertEquals("LifeLog phases (ended): setup 1.0 s, ready 1.0 s (0 polls), handshake 8.0 s", p.line(10_000, "ended", locale = Locale.US))
     }
+
+    /** The read of the field log of 0.1.206 (23:01:09): what the 13.5 s wait was, and the phone's share of the data time. */
+    @Test fun theWaitNamesTheJobsFirstAndTheDataThePhonesShare() {
+        val p = LifeLogPhases(askedMs = 0, startedMs = 13_500, jobsFirst = 14, quietMs = 1_000)
+        p.setupDone(13_900)
+        repeat(5) { p.pollSent() }
+        p.ready(18_200)
+        p.answered(40) // before the data phase: not counted
+        p.dataStarts(18_400)
+        repeat(7) { p.packet(); p.blockConfirmed() }
+        repeat(21) { p.answered(30) }
+        p.ended(27_300)
+        p.answered(60) // the END echo: not counted
+        assertEquals(
+            "LifeLog phases (done): wait 13.5 s (14 jobs first, 1.0 s quiet), setup 0.4 s, ready 4.3 s (5 polls), handshake 0.2 s, " +
+                "data 8.9 s (7 packets, 7 blocks, phone 0.6 s), end 0.1 s; link 15 ms to 30 ms",
+            p.line(27_400, "done", linkBefore = 15.0, linkAfter = 30.0, locale = Locale.US),
+        )
+    }
 }

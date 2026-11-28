@@ -109,6 +109,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         /** The link dropped during this attempt. */
         @Volatile var lost = false
 
+        /** When the watch's message came that each waiting write answers, for the phone's share of the data phase. */
+        val askedAt = java.util.IdentityHashMap<H5600Write, Long>()
+
         /** Where this attempt's time went; set when the attempt starts, read and written under the reader's lock. */
         var phases: LifeLogPhases? = null
     }
@@ -314,7 +317,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val transfer = Transfer(syncFor(peek), zone)
         val attemptStartedMs = System.currentTimeMillis()
         // The wait for the link belongs to the first attempt only.
-        val phases = LifeLogPhases(askedMs = firstAttemptAskedMs(attemptStartedMs), startedMs = attemptStartedMs)
+        val first = !firstAttemptDone
+        val waited = if (first) job.waited else null
+        val phases = LifeLogPhases(firstAttemptAskedMs(attemptStartedMs), attemptStartedMs, waited?.jobsFirst ?: 0, waited?.quietMs ?: 0L)
         val linkBefore = link.gatt.connectionIntervalMs()
         var outcome = "ended"
         synchronized(lock) {
@@ -510,7 +515,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             var write = got.getOrNull() ?: break
             var ended = false
             while (true) {
-                last = send(job, write)
+                last = send(job, write).also { timeAnswer(transfer, write, it) }
                 val next = transfer.outbox.tryReceive()
                 if (next.isFailure) break
                 val following = next.getOrNull()
@@ -594,6 +599,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val transfer = synchronized(lock) { active } ?: return
         val bytes = h5600Bytes(hex)
         transfer.lastActivityMs = System.currentTimeMillis()
+        var inData = false
         val (writes, nowDone) =
             synchronized(lock) {
                 when (channel) {
@@ -627,6 +633,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 }
                 val wasPolling = transfer.sync.isPolling
                 val wasInData = transfer.sync.isTransferring
+                inData = wasInData
                 val next = transfer.sync.onMessage(channel, bytes)
                 transfer.phases?.let { p ->
                     val now = transfer.lastActivityMs
@@ -642,8 +649,21 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         // Into the outbox, in the order of the messages: the job sends them. The echo writes first (e.g. the END echo for
         // 04 2e), then the end, so the job sends the echo before the attempt ends.
         synchronized(lock) {
-            for (write in writes) transfer.outbox.trySend(write)
+            for (write in writes) {
+                // Only the answers of the data phase are timed (not the START that opens it).
+                if (inData) transfer.askedAt[write] = transfer.lastActivityMs
+                transfer.outbox.trySend(write)
+            }
             if (nowDone) finish(transfer)
+        }
+    }
+
+    /** The phone's share: from the watch's message to the write result of the answer to it ([LifeLogPhases.answered]). */
+    private fun timeAnswer(transfer: Transfer, write: H5600Write, sent: kotlinx.coroutines.Deferred<org.avmedia.gshockapi.casio.Outcome>) {
+        val asked = synchronized(lock) { transfer.askedAt.remove(write) } ?: return
+        sent.invokeOnCompletion {
+            val now = System.currentTimeMillis()
+            synchronized(lock) { transfer.phases?.answered(now - asked) }
         }
     }
 
