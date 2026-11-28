@@ -33,7 +33,8 @@ import org.junit.rules.Timeout
 
 /**
  * A watch that streams a LifeLog of [blocks] bulk blocks: after START it is ready at once, takes the parameter exchange,
- * announces the index, sends one block per acknowledgement (`07`), then END. [onAck] runs on each acknowledgement.
+ * announces the index, sends one block (a fragment and its end `07 2E`) per acknowledgement (`07`), then END. [onAck] runs on
+ * each acknowledgement.
  */
 private class StreamingWatch(private val blocks: Int, private val onAck: (Int) -> Unit) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,7 +60,10 @@ private class StreamingWatch(private val blocks: Int, private val onAck: (Int) -
 
     private fun drsp(vararg b: Int) = H5600HealthIO.onDrsp(hex(b.toList()))
 
-    private fun block(n: Int) = later { H5600HealthIO.onConvoy(hex(listOf(0x05, n) + List(18) { (n * 3 + it) and 0xFF })) }
+    private fun block(n: Int) = later {
+        H5600HealthIO.onConvoy(hex(listOf(0x05, n) + List(18) { (n * 3 + it) and 0xFF }))
+        drsp(0x07, 0x2E, 0x01, 19, 0, 0)
+    }
 
     override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean {
         delay(EVENT_MS)
@@ -75,7 +79,10 @@ private class StreamingWatch(private val blocks: Int, private val onAck: (Int) -
             }
             WatchChannel.CONVOY -> when {
                 f.size == 3 && f.all { it == 0 } -> later { convoy(0, 0, 0) }
-                f[0] == 0x04 -> later { convoy(0x04, 0x00) }
+                f[0] == 0x04 -> {
+                    if (f[1] == 0x01 && f[2] == 0x30) events += "close"
+                    later { convoy(0x04, 0x00) }
+                }
                 f[0] == 0x06 -> { sixSeen++; later { convoy(0x06, 0xFA, 0, 2, 0, 0, 0, 0, 0) } }
                 f[0] == 0x07 -> {
                     val n = acks++
@@ -127,7 +134,7 @@ class LifeLogJobTest {
         assertTrue(withTimeout(5_000) { tap.get()!!.await() }.ok)
         val ev = watch.events.toList()
         assertEquals("every block acknowledged once, in order: $ev", (0 until 30).map { "ack $it" }, ev.filter { it.startsWith("ack") })
-        assertEquals("END echoed last: $ev", "end echo", ev.last())
+        assertEquals("the close sequence last, no END echo: $ev", "close", ev.last())
         val tapAt = ev.indexOf("tap")
         assertTrue("the tap within one block after ack 10: $ev", tapAt > ev.indexOf("ack 10") && tapAt <= ev.indexOf("ack 11") + 1)
         val lines = TestLog.recentEvents()

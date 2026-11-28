@@ -42,8 +42,6 @@ object Connection {
 
         override fun serviceFound(handle: GetSetMode): Boolean? = this@Connection.serviceFound(handle)
 
-        override fun requestConnectionSpeed(fast: Boolean): Boolean = bleManager?.requestConnectionSpeed(fast) == true
-
         override fun connectionIntervalMs(): Double? = bleManager?.connectionIntervalMs()
 
         override fun connectionLatency(): Int? = bleManager?.connectionLatency()

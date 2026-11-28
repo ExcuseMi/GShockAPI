@@ -9,7 +9,7 @@ import java.util.Locale
  * jobs that went first and the quiet after the last of them, when the link told), `setup`
  * (the reads before START, and a workout read when one ran), `ready` (START until the watch reported ready, with the
  * polls sent), `handshake` (ready until the second START), `data` (until the watch's END, with the data packets and the
- * confirmed blocks) and `end` (the END echo and the hand-over). A phase the attempt did not reach is left out.
+ * confirmed blocks) and `end` (the close sequence, or the END echo, and the hand-over). A phase the attempt did not reach is left out.
  *
  * `phone` in the data part is the phone's share of it: from each message of the watch until the answer to it was written
  * (Android's write result). The rest of the data time is the watch's own (it prepares each block) and the air.
