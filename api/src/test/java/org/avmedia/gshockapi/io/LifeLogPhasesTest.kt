@@ -2,6 +2,7 @@ package org.avmedia.gshockapi.io
 
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The one line that says where a LifeLog attempt's time went. */
@@ -89,5 +90,11 @@ class LifeLogPhasesTest {
                 "data 8.9 s (7 packets, 7 blocks, phone 0.6 s), end 0.1 s; link 15 ms to 30 ms",
             p.line(27_400, "done", linkBefore = 15.0, linkAfter = 30.0, locale = Locale.US),
         )
+    }
+
+    @Test fun theLinkPartNamesTheLatencyWhenThePhoneReportedIt() {
+        val p = LifeLogPhases(askedMs = 0, startedMs = 0)
+        val line = p.line(1_000, "done", 390.0, 30.0, java.util.Locale.ROOT, latencyBefore = 4, latencyAfter = 0)
+        assertTrue(line, line.endsWith("; link 390 ms latency 4 to 30 ms latency 0"))
     }
 }

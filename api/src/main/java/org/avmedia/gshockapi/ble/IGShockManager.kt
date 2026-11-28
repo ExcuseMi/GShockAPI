@@ -94,6 +94,9 @@ interface GShock {
 
     /** The connection interval Android last reported for this connection, in ms; null while it reported none. */
     fun connectionIntervalMs(): Double? = null
+
+    /** The peripheral latency Android last reported for this connection (events the watch may skip); null while it reported none. */
+    fun connectionLatency(): Int? = null
 }
 
 class IGShockManager(
@@ -125,19 +128,26 @@ private class GShockManagerImpl(
     /** The interval Android last reported for this connection (ms); null before its first report. */
     @Volatile private var intervalMs: Double? = null
 
+    /** The latency and the timeout (10 ms units) of that report. */
+    @Volatile private var latencyEvents: Int? = null
+    @Volatile private var timeoutUnits: Int? = null
+
     init {
         connectionObserver = ConnectionEventHandler()
         StandardHeartRate.control = { on -> streamHeartRate(on) }
-        // Every change of the connection parameters, whoever asked (the phone or the watch): one log line per new interval.
+        // Every change of the connection parameters, whoever asked (the phone or the watch): one log line per change
+        // (the latency alone too: it sets how long the next change takes).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             setConnectionParametersListener { _, interval, latency, timeout ->
                 val ms = interval * INTERVAL_UNIT_MS
-                if (ms != intervalMs) {
+                if (ms != intervalMs || latency != latencyEvents || timeout != timeoutUnits) {
                     org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
                         "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(ms, latency, timeout / 100.0),
                     )
                 }
                 intervalMs = ms
+                latencyEvents = latency
+                timeoutUnits = timeout
             }
         }
     }
@@ -154,6 +164,8 @@ private class GShockManagerImpl(
     }
 
     override fun connectionIntervalMs(): Double? = intervalMs
+
+    override fun connectionLatency(): Int? = latencyEvents
 
     override fun initialize() {
         super.initialize()
@@ -413,6 +425,8 @@ private class GShockManagerImpl(
             connectionState = ConnectionState.DISCONNECTED
             currentGatt = null
             intervalMs = null
+            latencyEvents = null
+            timeoutUnits = null
 
             readCharacteristicHolder = null
             writeCharacteristicHolder = null

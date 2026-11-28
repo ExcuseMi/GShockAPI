@@ -48,11 +48,13 @@ class TransferLinkSpeed internal constructor(
      */
     fun ask(what: String) {
         val now = gatt().connectionIntervalMs()
+        val latency = gatt().connectionLatency()
         val ok = gatt().requestConnectionSpeed(fast = true)
         if (ok) synchronized(lock) { asked = true }
+        val state = text(now) + if (latency == null) "" else ", latency $latency"
         log(
-            if (ok) "Link: short interval asked for the $what (now ${text(now)})"
-            else "Link: the short interval could not be asked for the $what (now ${text(now)})",
+            if (ok) "Link: short interval asked for the $what (now $state)"
+            else "Link: the short interval could not be asked for the $what (now $state)",
         )
     }
 

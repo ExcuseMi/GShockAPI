@@ -47,6 +47,9 @@ interface LinkGatt : WatchTransport {
 
     /** The connection interval the phone last reported for this connection, in ms; null while it reported none. */
     fun connectionIntervalMs(): Double? = null
+
+    /** The peripheral latency of that report (connection events the watch may skip); null while the phone reported none. */
+    fun connectionLatency(): Int? = null
 }
 
 /**

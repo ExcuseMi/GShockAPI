@@ -49,6 +49,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         private const val HEX_PREVIEW_BYTES = 16
         private const val POLL_REPLY_TIMEOUT_MS = 1_000L
 
+        /** The wait for a poll's answer once the link is short; a busy answer still waits [POLL_REPLY_TIMEOUT_MS] before the next poll. */
+        private const val SHORT_LINK_POLL_MS = 300L
+
         /** While the outbox is empty the job looks this often whether a more urgent job waits. */
         private const val IDLE_TURN_MS = 200L
 
@@ -250,6 +253,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         }
     }
 
+    /** The link runs on a short interval now (the watch's 30 ms, the phone's 15 ms); false while the phone reported none. */
+    private fun linkShort(): Boolean = (link.gatt.connectionIntervalMs() ?: Double.MAX_VALUE) <= org.avmedia.gshockapi.link.TransferLinkSpeed.SHORT_MS
+
     /** The first attempt of a request counts its wait for the link (the quiet after another job, a job before it). */
     private fun firstAttemptAskedMs(attemptStartedMs: Long): Long =
         if (firstAttemptDone) attemptStartedMs else requestStartedMs.also { firstAttemptDone = true }
@@ -321,6 +327,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val waited = if (first) job.waited else null
         val phases = LifeLogPhases(firstAttemptAskedMs(attemptStartedMs), attemptStartedMs, waited?.jobsFirst ?: 0, waited?.quietMs ?: 0L)
         val linkBefore = link.gatt.connectionIntervalMs()
+        val latencyBefore = link.gatt.connectionLatency()
         var outcome = "ended"
         synchronized(lock) {
             transfer.phases = phases
@@ -415,7 +422,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val line = synchronized(lock) {
                 active = null
                 if (transfer.lost) outcome = "link lost"
-                phases.line(System.currentTimeMillis(), outcome, linkBefore, link.gatt.connectionIntervalMs())
+                phases.line(System.currentTimeMillis(), outcome, linkBefore, link.gatt.connectionIntervalMs(), latencyBefore = latencyBefore, latencyAfter = link.gatt.connectionLatency())
             }
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(line)
             link.connection.setup.onTransferEnded()
@@ -477,7 +484,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val started = System.currentTimeMillis()
         var notReady = 0
         while (!transfer.finished.isCompleted) {
-            val reply = withTimeoutOrNull(POLL_REPLY_TIMEOUT_MS.milliseconds) { transfer.convoyReplies.receive() }
+            // On the short interval an answer is back within two events, so a silent watch is asked again sooner.
+            val waitMs = if (linkShort()) SHORT_LINK_POLL_MS else POLL_REPLY_TIMEOUT_MS
+            val reply = withTimeoutOrNull(waitMs.milliseconds) { transfer.convoyReplies.receive() }
             if (!synchronized(lock) { transfer.sync.isPolling }) break
             notReady++
             if (System.currentTimeMillis() - started > readyWaitMs) {
@@ -487,7 +496,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 break
             }
             if (reply == null) {
-                Timber.w("H5600: no reply to poll within $POLL_REPLY_TIMEOUT_MS ms, retry #$notReady")
+                Timber.w("H5600: no reply to poll within $waitMs ms, retry #$notReady")
             } else {
                 Timber.w("H5600: watch busy, retry #$notReady")
                 delay(POLL_REPLY_TIMEOUT_MS.milliseconds)
