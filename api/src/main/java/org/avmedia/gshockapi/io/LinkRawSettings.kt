@@ -242,6 +242,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
             write = { frame ->
                 Timber.i("RawSettingIO write: ${frame.toHex()}")
                 val ok = link.sendChecked(frame)
+                ConnectionKeepAlive.log("write 0x%02X tx %s: %s".format(frame[0].toInt() and 0xFF, frame.toHex(), if (ok) "confirmed" else "no write result"))
                 // The alarms' own read keeps its answer: a slot written here makes it stale (the next read asks the watch).
                 if (((frame.firstOrNull()?.toInt() ?: 0) and 0xFF) in ALARM_CODES) watchLink.cache.remove(ALARMS_CACHE_KEY)
                 if (!ok) throw WriteNotConfirmed("no write result")

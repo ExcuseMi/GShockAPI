@@ -261,6 +261,29 @@ class H5600SettingsTest {
         assertEquals(2, watch.writes)
     }
 
+    /** The real watch (frames as it sent them) answers 00 in the fixed byte and keeps it 00: a write is still checked, only the changed frame is written. */
+    @Test fun alarmsWriteWhenTheWatchKeepsItsFixedByte() = runTest {
+        val zeroFixed: (ByteArray) -> ByteArray = { f ->
+            f.copyOf().also { out -> (if (f[0].toInt() == 0x15) listOf(2) else listOf(2, 6, 10)).forEach { out[it] = 0 } }
+        }
+        val a15 = frame(0x15, 0x00, 0x00, 0x0C, 0x00)
+        val a16 = frame(0x16, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x40, 0x00, 0x08, 0x03, 0x00, 0x00, 0x00, 0x00)
+        val watch = FakeConnection("CASIO DW-H5600", mutableMapOf(0x15 to a15, 0x16 to a16), answer = zeroFixed)
+        val bound = DriverEngine(DriverRegistry(listOf(driver), discovered = { emptyList() })).bind(watch)
+        val slots = (bound.get(Keys.ALARMS) as DriverResult.Ok).value
+        assertEquals(AlarmSlot(8, 3, true), slots[3])
+        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.ALARMS, slots.take(3) + slots[3].copy(enabled = false)))
+        assertEquals(1, watch.writes) // only 0x16
+        assertArrayEquals(a15, watch.frames[0x15])
+        assertArrayEquals(frame(0x16, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x08, 0x03, 0x00, 0x00, 0x00, 0x00), watch.frames[0x16])
+        assertEquals(AlarmSlot(8, 3, false), (bound.get(Keys.ALARMS) as DriverResult.Ok).value[3])
+
+        // A field the watch did not keep is still a failure.
+        val stubborn = FakeConnection("CASIO DW-H5600", mutableMapOf(0x15 to a15, 0x16 to a16), answer = { f -> zeroFixed(f).also { it[3] = 0x0C } })
+        val bound2 = DriverEngine(DriverRegistry(listOf(driver), discovered = { emptyList() })).bind(stubborn)
+        assertTrue(bound2.set(Keys.ALARMS, listOf(AlarmSlot(6, 0, false)) + slots.drop(1)) is DriverResult.Failed)
+    }
+
     private object HourMinute {
         fun slots(alarms: List<Alarm>) = alarms.map { AlarmSlot(it.hour, it.minute, it.enabled, it.oneTime, it.hasHourlyChime) }
     }
