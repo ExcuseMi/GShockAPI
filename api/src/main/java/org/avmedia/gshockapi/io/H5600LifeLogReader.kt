@@ -456,6 +456,14 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
                 "LifeLog read done: steps ${decoded.currentDaySteps} in %.1f s".format((System.currentTimeMillis() - requestStartedMs) / 1000.0),
             )
+            // Which sections came and the watch condition's pending bytes: shows whether a missing night follows a set flag.
+            runCatching {
+                val tags = decoded.raw?.let { H5600HealthDecoder.sectionTags(it, snapshot.second) }.orEmpty()
+                val nights = decoded.h5600?.sleep?.nights.orEmpty().filter { !it.isEmpty }.map { it.date }
+                val line = H5600HealthDecoder.sectionsLine(tags, transfer.watchCondition, nights)
+                Timber.i("H5600: %s", line)
+                org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, line)
+            }.onFailure { Timber.w(it, "H5600: the sections line failed") }
             // Workouts read before START are not read a second time after the LifeLog.
             WatchDataTap.lifeLog(link.watchInfo.name, snapshot.first, snapshot.second, transfer.watchCondition, decoded)
             if (!workoutsRead) runCatching { afterRead(transfer.watchCondition) }.onFailure { Timber.w(it, "H5600: the step after the read failed") }

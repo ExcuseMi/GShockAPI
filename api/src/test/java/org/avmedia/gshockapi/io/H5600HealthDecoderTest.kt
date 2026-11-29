@@ -200,4 +200,25 @@ class H5600HealthDecoderTest {
             sleep.stages.map { it.stage to it.time },
         )
     }
+    @Test
+    fun sectionsLineNamesTheSectionsTheConditionBytesAndTheNights() {
+        val night = frame(0x5A, listOf(nightRecord()))
+        val stages = frame(0x53, listOf(stageRecord()))
+        val steps = frame(0x50, listOf(record(10)))
+        val announced = linkedMapOf(0x5A to night.size, 0x53 to stages.size, 0x50 to steps.size)
+        val data = H5600HealthDecoder.decode(notifications(header(100, 10), night, stages, steps), announced, zone)!!
+        val tags = H5600HealthDecoder.sectionTags(data.raw!!, announced)
+        assertEquals(listOf(0x50, 0x53, 0x5A), tags)
+        val condition = ByteArray(10).also { it[8] = 0x04 }
+        assertEquals(
+            "LifeLog sections: 50 53 5A; 0x28 b8=04 b9=00; nights 2025-02-03",
+            H5600HealthDecoder.sectionsLine(tags, condition, data.h5600!!.sleep!!.nights.map { it.date }),
+        )
+    }
+
+    @Test
+    fun sectionsLineWithoutAConditionAnswerOrSections() {
+        assertEquals("LifeLog sections: none; 0x28 b8=-- b9=--", H5600HealthDecoder.sectionsLine(emptyList(), null))
+        assertEquals("LifeLog sections: 65 72; 0x28 b8=01 b9=--", H5600HealthDecoder.sectionsLine(listOf(0x72, 0x65).sorted(), byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)))
+    }
 }

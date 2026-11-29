@@ -274,6 +274,28 @@ object H5600HealthDecoder {
         return out.toByteArray().map { (it.toInt() xor 0xFF).toByte() }.toByteArray()
     }
 
+    /** The tags of the sections found in a decoded LifeLog [stream] ([StepCounterData.raw]), lowest first. */
+    fun sectionTags(
+        stream: ByteArray,
+        announcedLengths: Map<Int, Int>,
+    ): List<Int> = locateFrames(stream, announcedLengths).keys.sorted()
+
+    /**
+     * The one log line of a LifeLog read: the sections received, bytes 8 and 9 of the watch condition (0x28) answer
+     * ("--" when the answer is missing or too short) and the dates of the nights that came in, as in
+     * "LifeLog sections: 50 51 52 56 65 72; 0x28 b8=04 b9=00". Pure.
+     */
+    fun sectionsLine(
+        tags: List<Int>,
+        watchCondition: ByteArray?,
+        nights: List<java.time.LocalDate> = emptyList(),
+    ): String {
+        fun byte(i: Int) = watchCondition?.getOrNull(i)?.let { "%02X".format(it.toInt() and 0xFF) } ?: "--"
+        val sections = tags.joinToString(" ") { "%02X".format(it) }.ifEmpty { "none" }
+        val nightPart = if (nights.isEmpty()) "" else "; nights ${nights.sorted().joinToString(" ")}"
+        return "LifeLog sections: $sections; 0x28 b8=${byte(WATCH_CONDITION_ACTIVITY_BYTE)} b9=${byte(WATCH_CONDITION_LIFELOG_BYTE)}$nightPart"
+    }
+
     internal fun locateFrames(
         stream: ByteArray,
         announcedLengths: Map<Int, Int>,
