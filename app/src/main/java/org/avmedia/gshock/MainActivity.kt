@@ -441,7 +441,7 @@ class MainActivity : ComponentActivity() {
                 .filter { (it.value ?: 0) > 0 }
                 .joinToString { "${it.index}:00=${it.value}" }
         viewModel.addLog("Steps by hour: $hours")
-        viewModel.addLog("Energy (provisional): ${data.h5600?.energyKcal} kcal")
+        viewModel.addLog("Energy: ${data.h5600?.energyKcal} kcal")
         viewModel.addLog("Heart rate (day): ${data.h5600?.heartRate}")
         viewModel.addLog("Heart rate (recent): ${data.h5600?.recentHeartRate}")
         viewModel.addLog(

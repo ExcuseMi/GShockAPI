@@ -59,7 +59,8 @@ class H5600SleepDecoderTest {
         val night = H5600SleepDecoder.decode(null, fullNight()).night
         assertNotNull(night)
         night!!
-        assertEquals(LocalDate.of(2026, 11, 21), night.date)
+        // Dated by its end: 06:22 on the 22nd.
+        assertEquals(LocalDate.of(2026, 11, 22), night.date)
         assertEquals(-16, night.zoneQuarterHours)
         assertEquals(82, night.sleepScore)
         assertEquals(3, night.rechargeStatus)
@@ -119,13 +120,13 @@ class H5600SleepDecoderTest {
         empty[2] = bcd(22)
         for (at in 5..54) empty[at] = 0xFE.toByte()
         val data = H5600SleepDecoder.decode(null, empty + fullNight() + older)
-        assertEquals(LocalDate.of(2026, 11, 21), data.night!!.date)
+        assertEquals(LocalDate.of(2026, 11, 22), data.night!!.date)
         assertEquals(3, data.nights.size)
     }
 
     @Test
-    fun readsTheStageTimelineAsSecondsFromItsStart() {
-        val data = H5600SleepDecoder.decode(stageRecord(), null)
+    fun readsTheStageTimelineAsSecondsFromItsNightsStart() {
+        val data = H5600SleepDecoder.decode(stageRecord(), fullNight())
         val start = LocalDateTime.of(2026, 11, 21, 23, 10)
         assertEquals(start, data.stagesStart)
         assertEquals(
@@ -190,7 +191,7 @@ class H5600SleepDecoderTest {
 
     @Test
     fun theStageTimelineMovesWithTheZoneAndKeepsItsSpacing() {
-        val data = H5600SleepDecoder.decode(stageRecord(), null, ZoneOffset.ofHours(-4))
+        val data = H5600SleepDecoder.decode(stageRecord(), fullNight(), ZoneOffset.ofHours(-4))
         val start = LocalDateTime.of(2026, 11, 21, 19, 10)
         assertEquals(start, data.stagesStart)
         assertEquals(listOf(start, start.plusSeconds(600), start.plusSeconds(2400), start.plusSeconds(5400), start.plusSeconds(7200)), data.stages.map { it.time })

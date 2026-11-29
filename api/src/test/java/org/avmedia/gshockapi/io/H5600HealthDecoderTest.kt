@@ -71,7 +71,8 @@ class H5600HealthDecoderTest {
         assertEquals(60, data.hourlyByHour[18])
         assertEquals(3, data.hourlyIntervals.size)
         assertEquals(1263, data.h5600?.energyKcal)
-        assertTrue(data.h5600?.energyIsProvisional == true)
+        // Energy slots are kcal x 128, each cut to whole kcal: 100, 200 and 300 are 0, 1 and 2.
+        assertEquals(3, data.h5600?.hourlyKcal?.get(18))
     }
 
     /** Hour 23 had 179 steps before 18:00: yesterday's late slots must not count as today's. */
@@ -124,6 +125,7 @@ class H5600HealthDecoderTest {
         // Values from the 2026-11-16 sync: walk 2932 s, bike 24 s, other 60 s, active 3016 s,
         // max 156, min 47, resting 62 bpm.
         val body = ByteArray(94)
+        body[15] = 0x62
         fun putHms(offset: Int, hours: Int, minutes: Int, seconds: Int) {
             body[offset] = hours.toByte()
             body[offset + 1] = minutes.toByte()
@@ -191,9 +193,10 @@ class H5600HealthDecoderTest {
         // The watch's UTC times come out in the read's zone (UTC-5 in February).
         assertEquals(LocalDateTime.of(2025, 2, 2, 23, 4), sleep.night?.fellAsleep)
         assertEquals(LocalDateTime.of(2025, 2, 3, 4, 59), sleep.night?.wokeUp)
-        assertEquals(LocalDateTime.of(2025, 2, 2, 22, 41), sleep.stagesStart)
+        // The stages count from the night's start, not from the stage record's own time (22:41).
+        assertEquals(LocalDateTime.of(2025, 2, 2, 23, 4), sleep.stagesStart)
         assertEquals(
-            listOf("awake" to LocalDateTime.of(2025, 2, 2, 22, 41), "light" to LocalDateTime.of(2025, 2, 2, 23, 4), "deep" to LocalDateTime.of(2025, 2, 2, 23, 34)),
+            listOf("awake" to LocalDateTime.of(2025, 2, 2, 23, 4), "light" to LocalDateTime.of(2025, 2, 2, 23, 27), "deep" to LocalDateTime.of(2025, 2, 2, 23, 57)),
             sleep.stages.map { it.stage to it.time },
         )
     }

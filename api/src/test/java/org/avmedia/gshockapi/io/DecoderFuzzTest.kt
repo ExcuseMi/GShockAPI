@@ -176,7 +176,7 @@ class DecoderFuzzTest {
         each("H5600BodyDecoder.decode", frames(typical = 80, count = 300)) { b ->
             H5600BodyDecoder.decode(b, bytes(rnd.nextInt(0, 200)), b.takeIf { rnd.nextBoolean() }, bytes(rnd.nextInt(0, 200)))
         }
-        each("H5600HealthDecoder.decodeDailySummary", frames(typical = 30)) { b -> H5600HealthDecoder.decodeDailySummary(b) }
+        each("H5600HealthDecoder.closedDays", frames(typical = 109)) { b -> H5600HealthDecoder.closedDays(b) }
         each("StepCounterIOFunctional.parse", frames(code = 0x00, typical = 40)) { b -> StepCounterIOFunctional.parse(b) }
 
         // LifeLog reassembly: random notifications, random announced section lengths (some negative, huge, or zero).
