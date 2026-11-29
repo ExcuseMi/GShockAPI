@@ -22,6 +22,15 @@ data class H5600Write(
  */
 enum class LifeLogEnding { ECHO, CLOSE }
 
+/** What an attempt that ended without END (not ready, stalled, timed out) sends the watch. */
+enum class FailedAttemptEnd {
+    /** Nothing: the next attempt (or read) starts on the same link, as up to 0.1.208. */
+    NOTHING,
+
+    /** The abort (convoy `03 01`, DRSP `03 2E`) and the close sequence. */
+    ABORT_AND_CLOSE,
+}
+
 /**
  * Pure core of the DW-H5600 LifeLog transfer: given a message, decide which writes follow.
  *
@@ -140,10 +149,20 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
 
     companion object {
         /**
-         * How this build ends a transfer: the one switch for a field A/B ([LifeLogEnding.ECHO] is the ending up to
-         * 0.1.208).
+         * How this build ends a transfer: the one switch for a field A/B. [LifeLogEnding.ECHO] again from 0.1.213: with
+         * the close sequence (0.1.210 to 0.1.212) no second read on the same link got data (17 of 17 attempts: handshake
+         * ok, 0 packets), and the watch still hung up about a minute after each read. With the END echo (up to 0.1.208)
+         * a second read on the same link worked (10 of 10 retries after a stall, a read 43 s after another).
          */
-        val ENDING: LifeLogEnding = LifeLogEnding.CLOSE
+        val ENDING: LifeLogEnding = LifeLogEnding.ECHO
+
+        /**
+         * How an attempt without END ends. [LifeLogEnding.ECHO]: nothing is sent (as up to 0.1.208; the retry on the same
+         * link recovered). [LifeLogEnding.CLOSE]: nothing while another attempt follows, the abort and the close sequence
+         * after the last one.
+         */
+        fun failedAttemptEnd(ending: LifeLogEnding, retryFollows: Boolean): FailedAttemptEnd =
+            if (ending == LifeLogEnding.ECHO || retryFollows) FailedAttemptEnd.NOTHING else FailedAttemptEnd.ABORT_AND_CLOSE
 
         /** The block ack on convoy: `07` and 14 zero bytes. */
         fun blockAck(afterWritten: Boolean = false) = H5600Write(H5600Channel.CONVOY, ACK_BLOCK.copyOf(), afterWritten = afterWritten)

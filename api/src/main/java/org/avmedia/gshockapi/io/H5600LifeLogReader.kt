@@ -359,7 +359,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         }
         try {
             Timber.i("H5600: LifeLog attempt start (peek=$peek, zone=$zone)")
-            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read starts (peek=$peek)")
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read starts (peek=$peek, ending ${transfer.sync.ending})")
             val stepGoal = runSetup(transfer, job)
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             Timber.i("H5600: setup finished, step goal=$stepGoal")
@@ -400,9 +400,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 !completed -> "timed out"
                 else -> "done"
             }
-            // END gets the close sequence. An attempt without END gets the abort only when no attempt follows: right after
-            // the abort the next attempt passed the handshake but the watch announced no data (before 89f7f5d every retry
-            // without the abort recovered).
+            // END gets the ending of this read (ECHO: the echo went out already; CLOSE: the close sequence). An attempt
+            // without END: see [H5600LifeLogSync.failedAttemptEnd] (after the close sequence or the abort the next attempt
+            // on the same link passed the handshake but the watch announced no data).
             if (!transfer.lost && outcome == "done") endTransfer(transfer, job)
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             val failed =
@@ -412,10 +412,14 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                     else -> null
                 }
             if (outcome != "done") {
-                if (failed?.restart == true && !last) {
-                    org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: $outcome, no abort (another attempt follows)")
-                } else {
-                    abortTransfer(transfer, job, outcome)
+                val retryFollows = failed?.restart == true && !last
+                when (H5600LifeLogSync.failedAttemptEnd(transfer.sync.ending, retryFollows)) {
+                    FailedAttemptEnd.NOTHING ->
+                        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                            if (retryFollows) "LifeLog end: $outcome, no abort (another attempt follows)"
+                            else "LifeLog end: $outcome, no abort (ending ${transfer.sync.ending})",
+                        )
+                    FailedAttemptEnd.ABORT_AND_CLOSE -> abortTransfer(transfer, job, outcome)
                 }
             }
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)

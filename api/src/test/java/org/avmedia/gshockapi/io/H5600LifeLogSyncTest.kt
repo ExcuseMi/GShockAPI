@@ -20,9 +20,17 @@ class H5600LifeLogSyncTest {
         return sync
     }
 
-    @Test fun theDefaultEndingIsTheCloseSequence() {
-        assertEquals(LifeLogEnding.CLOSE, H5600LifeLogSync.ENDING)
-        assertEquals(LifeLogEnding.CLOSE, H5600LifeLogSync().ending)
+    /** From 0.1.213 the END echo again: with the close sequence no second read on the same link got data. */
+    @Test fun theDefaultEndingIsTheEndEcho() {
+        assertEquals(LifeLogEnding.ECHO, H5600LifeLogSync.ENDING)
+        assertEquals(LifeLogEnding.ECHO, H5600LifeLogSync().ending)
+    }
+
+    @Test fun aFailedAttemptSendsNothingWithTheEchoEndingAndAbortsOnlyAtTheLastWithTheCloseEnding() {
+        assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.ECHO, retryFollows = true))
+        assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.ECHO, retryFollows = false))
+        assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.CLOSE, retryFollows = true))
+        assertEquals(FailedAttemptEnd.ABORT_AND_CLOSE, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.CLOSE, retryFollows = false))
     }
 
     @Test fun withTheCloseEndingEndIsNotEchoed() {

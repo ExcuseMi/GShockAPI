@@ -43,12 +43,12 @@ class LifeLogLinkTest {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
     }
 
-    /** Since 0.1.209 no read echoes END (the close sequence follows instead), peek or not. */
+    /** Every read ends the same way, peek or not: from 0.1.213 with the END echo again (0.1.210 to 0.1.212: the close sequence). */
     @Test fun aPeekReadEndsLikeEveryRead() {
         for (peek in listOf(true, false)) {
             val sync = H5600HealthIO.syncFor(peek)
             val writes = endWrites(sync)
-            assertTrue("peek=$peek: $writes", writes.none { it.data.contentEquals(end) })
+            assertTrue("peek=$peek: $writes", writes.any { it.data.contentEquals(end) })
             assertTrue("peek=$peek", sync.isFinished)
         }
     }

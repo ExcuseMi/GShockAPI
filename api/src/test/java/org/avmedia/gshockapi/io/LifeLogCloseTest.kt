@@ -143,6 +143,8 @@ class LifeLogCloseTest {
         reader.closeReplyMs = 500
         reader.ackResendMs = 300
         reader.retryPauseMs = 50
+        // Most tests here are about the close sequence; the build's own ending (ECHO) has its own tests below.
+        reader.ending = LifeLogEnding.CLOSE
         TestLog.clear()
     }
 
@@ -226,6 +228,39 @@ class LifeLogCloseTest {
         assertTrue(lines.toString(), lines.any { Regex("LifeLog end: aborted \\(stalled\\), close sequence ok in \\d+ ms$").containsMatchIn(it) })
         assertEquals(lines.toString(), 2, lines.count { it.endsWith("LifeLog end: stalled, no abort (another attempt follows)") })
         assertTrue("no END echo: $w", w.none { it.startsWith("D:04 2E") })
+    }
+
+    @Test fun theBuildsEndingEchoesEndSoTheNextReadOnTheSameLinkFindsTheWatchAsUpTo0208() {
+        reader.ending = H5600LifeLogSync.ENDING
+        for (n in 1..2) {
+            val watch = ClosingWatch()
+            read(watch)
+            assertEquals("read $n: ${watch.writes}", listOf(endEcho), afterEnd(watch))
+            assertTrue("read $n: no close sequence: ${watch.writes}", watch.writes.none { it == longInterval })
+        }
+        val lines = TestLog.recentEvents()
+        assertEquals(lines.toString(), 2, lines.count { it.endsWith("LifeLog read starts (peek=true, ending ECHO)") })
+        assertEquals(lines.toString(), 2, lines.count { it.endsWith("LifeLog end: END echoed (ending ECHO)") })
+    }
+
+    @Test fun withTheEchoEndingAStalledAttemptSendsNoAbortAndNoCloseSequenceEvenTheLast() {
+        reader.ending = LifeLogEnding.ECHO
+        reader.stallMs = 300
+        val watch = ClosingWatch(stall = true)
+        read(watch)
+        val w = watch.writes.toList()
+        val start = "D:00 2E FF FF FF FF FF"
+        assertTrue("three attempts: $w", w.count { it == start } >= 3)
+        assertTrue("no abort: $w", w.none { it == "C:03 01" || it == "D:03 2E" })
+        assertTrue("no close sequence: $w", w.none { it == longInterval })
+        val lines = TestLog.recentEvents()
+        assertEquals(lines.toString(), 2, lines.count { it.endsWith("LifeLog end: stalled, no abort (another attempt follows)") })
+        assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog end: stalled, no abort (ending ECHO)") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read failed after 3 tries") })
+    }
+
+    @Test fun theRetryPauseStays1500Ms() {
+        assertEquals(1_500L, saved[3])
     }
 
     @Test fun readyDuringThePreparingWaitSendsNoFurtherPoll() {

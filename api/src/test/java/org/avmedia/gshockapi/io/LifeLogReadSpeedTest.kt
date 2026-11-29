@@ -144,7 +144,7 @@ class LifeLogReadSpeedTest {
     /**
      * 0.1.210 asked for no interval and its reads took 31 to 34 s instead of 24 s: the phone asks for its high priority
      * when the read starts and again when the transfer starts, never for the power-saving one (the watch's close sequence
-     * takes the link back to its long interval by itself).
+     * takes the link back to its long interval by itself; with the END echo the watch does so on its own).
      */
     @Test fun theReadAsksForTheHighPriorityTwiceAndNeverForPowerSaving() = runBlocking {
         val watch = SlowLinkWatch(prepMs = 2_000L)
@@ -170,7 +170,7 @@ class LifeLogReadSpeedTest {
         assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog read (now 390 ms, latency 4)") })
         assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog transfer (now 390 ms, latency 4)") })
         assertTrue(lines.toString(), lines.any { it.contains("LifeLog phases (done): ") })
-        assertTrue(lines.toString(), lines.any { Regex("LifeLog end: close sequence ok in \\d+ ms$").containsMatchIn(it) })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog end: END echoed (ending ECHO)") })
     }
 
     /** A phone that reports no interval: the read runs as before. */
