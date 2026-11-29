@@ -1,7 +1,9 @@
 package org.avmedia.gshockapi.io
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.avmedia.gshockapi.casio.ConnectionKeepAlive
@@ -21,6 +23,15 @@ interface SettingLink {
     /** A read request: one byte (the code), or several (for example `54 00 01 40 00`). */
     fun sendRequest(bytes: ByteArray)
 
+    /**
+     * [sendRequest] that tells how it went: [onSent] is asked right before the request goes out (false: nobody waits any
+     * more, nothing is sent). Null once it went out, else why it was refused or could not be sent.
+     */
+    suspend fun sendRequestChecked(bytes: ByteArray, onSent: () -> Boolean): String? {
+        if (onSent()) sendRequest(bytes)
+        return null
+    }
+
     /** A full packet, not waited for. */
     fun sendPacket(packet: IntArray)
 
@@ -32,6 +43,20 @@ interface SettingLink {
 internal class LinkSettingWire(private val link: WatchLink) : SettingLink {
     override fun sendRequest(bytes: ByteArray) {
         link.command(GetSetMode.GET, bytes.copyOf())
+    }
+
+    /** The request goes out when its job's turn comes; a refusal of the command table or a failed send is its answer. */
+    override suspend fun sendRequestChecked(bytes: ByteArray, onSent: () -> Boolean): String? {
+        val frame = bytes.copyOf()
+        val job = link.command(GetSetMode.GET, (frame.firstOrNull()?.toInt() ?: 0) and 0xFF) {
+            check(onSent()) { "the read ended before its turn" }
+            frame
+        }
+        return when (val out = job.await()) {
+            // A read that got an answer (even a short one) leaves the answer to [LinkRawSettings.offer].
+            is JobOutcome.Done -> if (out.value.ok || out.value.answer != null) null else out.value.reason ?: "the request failed"
+            is JobOutcome.Failed -> out.detail
+        }
     }
 
     override fun sendPacket(packet: IntArray) {
@@ -78,6 +103,13 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** What a read of [code] sends: the code alone, except 0x3D, which is read as `3D 30` and never bare. */
         fun requestFor(code: Int): ByteArray = if (code == 0x3D) byteArrayOf(0x3D, 0x30) else byteArrayOf(code.toByte())
 
+        /**
+         * Whether the `FF` answer [ints] is the refusal of a read of [code]: `FF status code`, `FF code status`, or `FF status`
+         * with no code (taken as the waiting read's). An `FF` that names another code is a late answer to another read.
+         */
+        fun refuses(ints: IntArray, code: Int): Boolean =
+            ints.isNotEmpty() && ints[0] == 0xFF && (ints.size < 3 || ints[1] == code || ints[2] == code)
+
         /** The status of an `FF` answer: `FF status`, or `FF code status` (-1 when there is none). */
         fun failureStatus(ints: IntArray, code: Int): Int =
             when {
@@ -96,11 +128,21 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     var retryBaseDelayMs = 400L
     var settleMs = 1_000L
 
+    /** How long a read waits for its request to go out (behind other jobs) before the wait for its answer starts. */
+    var queueWaitMs = 30_000L
+
     /** The result of [read]: the [frame] (code first), or the plain-words [failure]. */
     class Reply(val frame: ByteArray?, val failure: String?)
 
     private class Pending(val key: String, val code: Int, val accept: (IntArray) -> Boolean) {
         val deferred = CompletableDeferred<IntArray>()
+
+        /** Completes when the request went out, or the read ended: the wait for the answer starts then. */
+        val sent = CompletableDeferred<Unit>()
+
+        init {
+            deferred.invokeOnCompletion { sent.complete(Unit) }
+        }
     }
 
     private val lock = Any()
@@ -170,8 +212,16 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
             synchronized(lock) { current = pending }
             try {
                 ConnectionKeepAlive.log("read tx " + request.toHex() + " (waits up to ${timeoutMs / 1000} s)")
-                link.sendRequest(request)
-                await(pending, timeoutMs, code)
+                coroutineScope {
+                    // A request the command table refuses, or that could not be sent, ends the read at once.
+                    val sender = launch {
+                        val failure = link.sendRequestChecked(request) { pending.deferred.isActive.also { if (it) pending.sent.complete(Unit) } }
+                        if (failure != null && pending.deferred.completeExceptionally(Failure(failure))) {
+                            ConnectionKeepAlive.log("read 0x%02X failed: %s".format(code, failure))
+                        }
+                    }
+                    try { await(pending, timeoutMs, code) } finally { sender.cancel() }
+                }
             } finally {
                 synchronized(lock) { if (current === pending) current = null }
             }
@@ -179,6 +229,11 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     }
 
     private suspend fun await(pending: Pending, timeoutMs: Long, code: Int): IntArray {
+        if (withTimeoutOrNull(queueWaitMs) { pending.sent.await() } == null) {
+            ConnectionKeepAlive.log("read 0x%02X: not sent within %d s".format(code, queueWaitMs / 1000))
+            pending.deferred.completeExceptionally(NoAnswer(code))
+            throw NoAnswer(code)
+        }
         val reply = withTimeoutOrNull(timeoutMs) { pending.deferred.await() }
         if (reply != null) return reply
         ConnectionKeepAlive.log("read 0x%02X: no answer within %d ms".format(code, timeoutMs))
@@ -191,13 +246,13 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
 
     /**
      * Called by this link's [org.avmedia.gshockapi.casio.LinkDispatcher] for every notification before anything else.
-     * Takes the answer to the request that waits (first byte = its code), or an `FF` refusal while one waits;
+     * Takes the answer to the request that waits (first byte = its code), or an `FF` refusal of its code ([refuses]);
      * returns false for everything else, which then goes to the library as usual.
      */
     fun offer(data: String): Boolean {
         val pending = synchronized(lock) { current } ?: return false
         val ints = runCatching { Utils.toIntArray(data).toIntArray() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
-        if (ints[0] != pending.code && ints[0] != 0xFF) return false
+        if (ints[0] != pending.code && !refuses(ints, pending.code)) return false
         // Every answer that arrives while a read waits is logged (first bytes only), so a refused or lost answer can be seen.
         ConnectionKeepAlive.log("read 0x%02X rx %s".format(pending.code, ints.take(LOG_BYTES).toIntArray().toHex()))
         Timber.i("RawSettingIO received: ${ints.toHex()}")

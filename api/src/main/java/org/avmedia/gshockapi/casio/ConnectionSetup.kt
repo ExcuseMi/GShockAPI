@@ -193,10 +193,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         val kind = b.getOrNull(8) ?: return
         reconnectKind = kind in ALWAYS_CONNECT_KINDS
         selfConnect = kind in SELF_CONNECT_KINDS
-        ConnectionKeepAlive.log("Connection kind $kind: setup starts")
+        // A self-connecting kind writes no 0x11 (it holds the link-end flag), no 0x3A, no 0x3B.
+        ConnectionKeepAlive.log("Connection kind $kind: setup starts" + if (selfConnect) ", 0x11, 0x3A and 0x3B are not written" else "")
         if (selfConnect) {
-            // No 0x11 (it holds the link-end flag), no 0x3A, no 0x3B.
-            ConnectionKeepAlive.log("kind $kind: 0x11, 0x3A and 0x3B are not written")
             nextName()
             return
         }
