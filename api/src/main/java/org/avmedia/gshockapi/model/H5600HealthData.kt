@@ -47,6 +47,8 @@ data class H5600HealthData(
      * carries only the slots since the last read; the app lays them over the stored day.
      */
     val heartRateSlots: List<HeartRateSlot> = emptyList(),
+    /** The times the watch gave its step reminder on the read's day (watch local time), in order. */
+    val stepReminders: List<java.time.LocalTime> = emptyList(),
 )
 
 /** One heart rate value of section 0x52: the start of its 2-minute slot (watch local time) and the bpm. */
@@ -80,6 +82,8 @@ data class ClosedDay(
     val goalPercent: Int?,
     val activity: ActivitySeconds?,
     val heartRate: HeartRateSummary?,
+    /** The times the watch gave its step reminder that day (watch local time), in order. */
+    val stepReminders: List<java.time.LocalTime> = emptyList(),
 )
 
 /** Daily heart-rate values in beats per minute. A field is null when the watch has no valid value. */

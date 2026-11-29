@@ -201,4 +201,51 @@ class H5600SleepDecoderTest {
     fun withoutAZoneTheTimesStayUtc() {
         assertEquals(H5600SleepDecoder.decode(stageRecord(), fullNight()), H5600SleepDecoder.decode(stageRecord(), fullNight(), ZoneOffset.UTC))
     }
+
+    /** [fullNight] with the night recovery detail set: charge 3.47, both feedbacks, and the three tips. */
+    private fun recoveryNight(): ByteArray {
+        val r = fullNight()
+        val b = ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN)
+        r[6] = 73; r[7] = 4
+        b.putFloat(8, -3.47f)
+        r[31] = 2
+        r[52] = 12; r[53] = 41; r[54] = 30
+        return r
+    }
+
+    @Test
+    fun readsTheNightRecoveryDetail() {
+        val n = H5600SleepDecoder.decode(null, recoveryNight()).night!!
+        assertEquals(73, n.rechargeLevel)
+        assertEquals(4, n.ansFeedback)
+        assertEquals(-3.47f, n.ansCharge!!, 1e-4f)
+        assertEquals(1100, n.beatIntervalMs)
+        assertEquals(1150, n.beatIntervalBaselineMs)
+        assertEquals(50, n.heartRateVariabilityBaseline)
+        assertEquals(2, n.sleepFeedback)
+        assertEquals(12, n.tipSleep)
+        assertEquals(41, n.tipExercise)
+        assertEquals(30, n.tipVitality)
+    }
+
+    @Test
+    fun theNoDataMarksOfTheNightRecoveryDetailAreNull() {
+        // fullNight leaves 7 to 11, 31 and 52 to 54 at 0xFE: feedback, charge (FE FF FE FE is no number), sleep feedback, tips.
+        val n = H5600SleepDecoder.decode(null, fullNight()).night!!
+        listOf(n.ansFeedback, n.ansCharge, n.sleepFeedback, n.tipSleep, n.tipExercise, n.tipVitality).forEach { assertNull(it) }
+        val r = recoveryNight()
+        val b = ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN)
+        // The float's own no-data mark, u16 no-data marks, a level above 100, feedback out of range, tip 0x7E.
+        r[8] = 0xFE.toByte(); r[9] = 0xFF.toByte(); r[10] = 0xFF.toByte(); r[11] = 0xFF.toByte()
+        b.putShort(14, 0xFFFE.toShort()); b.putShort(16, 0xFFFF.toShort()); b.putShort(20, 0xFFFE.toShort())
+        r[6] = 101; r[7] = 6; r[31] = 0; r[52] = 0x7E; r[53] = 0xFF.toByte(); r[54] = 0
+        val m = H5600SleepDecoder.decode(null, r).night!!
+        listOf(m.ansCharge, m.beatIntervalMs, m.beatIntervalBaselineMs, m.heartRateVariabilityBaseline, m.rechargeLevel,
+            m.ansFeedback, m.sleepFeedback, m.tipSleep, m.tipExercise, m.tipVitality).forEach { assertNull(it) }
+        // A charge below -20 is no value either; -20 itself still is one.
+        b.putFloat(8, -20.5f)
+        assertNull(H5600SleepDecoder.decode(null, r).night!!.ansCharge)
+        b.putFloat(8, -20f)
+        assertEquals(-20f, H5600SleepDecoder.decode(null, r).night!!.ansCharge!!, 0f)
+    }
 }

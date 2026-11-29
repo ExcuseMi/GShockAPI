@@ -21,6 +21,11 @@ import java.time.ZoneOffset
  * is on the next day. The night's date is the local date of its end. The zone byte (offset 3, quarter hours) held the
  * phone's offset; whether it holds daylight saving time is not known, so the zone given is used.
  *
+ * Night recovery in the 0x5A record (little-endian): 5 status 1..6, 6 level within it 0..100, 7 nervous system feedback
+ * 1..5, 8 float nervous system charge, 12/13 heart rate and its usual value, 14/16 u16 beat interval and its usual value
+ * (ms), 18/20 u16 heart rate variability and its usual value (ms), 22/26 float breathing rate and its usual value,
+ * 30 sleep score, 31 sleep feedback 1..5, 52/53/54 signed tip codes for sleep, exercise and energy.
+ *
  * Stage timeline: 0x53 record i belongs to 0x5A record i, and its seconds count from that record's start (verified
  * against field logs). The BCD time at the head of a 0x53 record is only a validity mark: it can lie hours away from
  * the night, so no time is taken from it. A timeline without a night start to anchor it is left out.
@@ -106,6 +111,9 @@ object H5600SleepDecoder {
         fun u8(at: Int) = Bcd.validU8(record[at])
         fun u16(at: Int) = (buffer.getShort(at).toInt() and 0xFFFF).takeIf { it < 0xFFFE }
         fun float(at: Int) = buffer.getFloat(at).takeIf { it.isFinite() && it > 0f && it < MAX_BREATHING }
+        fun feedback(at: Int) = u8(at)?.takeIf { it in 1..5 }
+        // A signed byte; 0x7E and -2 mark "no tip".
+        fun tip(at: Int) = record[at].toInt().takeIf { it > 0 && it != NO_TIP }
         fun minutes(at: Int): Int? {
             val hours = u8(at) ?: return null
             val minutes = u8(at + 1) ?: return null
@@ -127,7 +135,7 @@ object H5600SleepDecoder {
             sleepScore = u8(30)?.takeIf { it in 1..100 },
             // 1 (very poor) to 6 (very good).
             rechargeStatus = u8(5)?.takeIf { it in 1..6 },
-            rechargeLevel = u8(6),
+            rechargeLevel = u8(6)?.takeIf { it in 0..100 },
             fellAsleep = fellAsleep?.let { local(it, zone) },
             wokeUp = wokeUp?.let { local(it, zone) },
             totalSleepMinutes = minutes(34),
@@ -140,10 +148,23 @@ object H5600SleepDecoder {
             heartRateVariability = u16(18),
             breathingRate = float(22),
             breathingBaseline = float(26),
+            ansFeedback = feedback(7),
+            ansCharge = buffer.getFloat(8).takeIf { it.isFinite() && it >= MIN_ANS_CHARGE && it <= MAX_ANS_CHARGE },
+            beatIntervalMs = u16(14),
+            beatIntervalBaselineMs = u16(16),
+            heartRateVariabilityBaseline = u16(20),
+            sleepFeedback = feedback(31),
+            tipSleep = tip(52),
+            tipExercise = tip(53),
+            tipVitality = tip(54),
         ) to fellAsleep
     }
 
     private const val MAX_BREATHING = 80f
+    // The charge runs from about -10 to +10; below -20 (or not a number) is "no data".
+    private const val MIN_ANS_CHARGE = -20f
+    private const val MAX_ANS_CHARGE = 20f
+    private const val NO_TIP = 0x7E
 }
 
 /** Binary-coded decimal bytes of the LifeLog and the "all ones" no-data marks. */

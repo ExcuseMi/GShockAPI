@@ -41,6 +41,7 @@ import java.time.ZoneOffset
  *   [ActivitySeconds]), 0x5E at 87 the daily max, min and resting heart rate as u16 LE (offsets 88, 90 and 92).
  *   Heart-rate samples (0x52) are 4-byte records whose first byte is bpm.
  * - Closed days (0x63) are records of [CLOSED_DAY_BYTES] each, decoded by [closedDays].
+ * - Group 0x61 (in 0x65 and in each closed day) holds 24 (hour, minute) BCD pairs: the times of the day's step reminders.
  */
 @RequiresApi(Build.VERSION_CODES.O)
 object H5600HealthDecoder {
@@ -90,6 +91,8 @@ object H5600HealthDecoder {
     private const val CLOSED_ACTIVITY_AT = 25
     private const val CLOSED_HEART_RATE_TAG = 0x5E
     private const val CLOSED_HEART_RATE_AT = 99
+    private const val CLOSED_REMINDERS_TAG = 0x61
+    private const val CLOSED_REMINDERS_AT = 48
     private const val WATCH_CONDITION_LIFELOG_BYTE = 9
     private const val WATCH_CONDITION_ACTIVITY_BYTE = 8
     private val HEADER_MAGIC = byteArrayOf(0x00, 0x0F, 0x00, 0x00, 0x00)
@@ -203,6 +206,7 @@ object H5600HealthDecoder {
                         stairs = frameBody(stream, spans, TAG_STAIRS),
                     ).copy(cardioNow = H5600CurrentValues.cardio(currentStats, localTime.toLocalDate())),
                 heartRateSlots = heartRateSlots(stream, spans, utcTime, zone),
+                stepReminders = H5600CurrentValues.stepReminders(currentStats),
                 dailySummary = closed.lastOrNull()?.let { d ->
                     d.steps?.let { DailySummary(it.toLong(), (d.energyKcal ?: 0).toLong(), null) }
                 },
@@ -406,6 +410,7 @@ object H5600HealthDecoder {
             heartRate = if (tag(hr, CLOSED_HEART_RATE_TAG)) {
                 HeartRateSummary(maxBpm = validBpm(r, hr + 1), minBpm = validBpm(r, hr + 3), restingBpm = validBpm(r, hr + 5))
             } else null,
+            stepReminders = if (tag(CLOSED_REMINDERS_AT, CLOSED_REMINDERS_TAG)) H5600CurrentValues.reminderTimes(r, CLOSED_REMINDERS_AT + 1) else emptyList(),
         )
     }
 

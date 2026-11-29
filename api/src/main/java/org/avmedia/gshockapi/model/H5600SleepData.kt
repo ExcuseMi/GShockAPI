@@ -29,8 +29,9 @@ data class SleepNight(
     /** Time zone byte of the record in quarter hours (UTC-4 is -16); whether it holds daylight saving time is not known. */
     val zoneQuarterHours: Int?,
     val sleepScore: Int?,
-    /** Nightly Recharge status, 1 (very poor) to 6 (very good). */
+    /** Night recovery status, 1 (very poor), 2 (poor), 3 (compromised), 4 (OK), 5 (good), 6 (very good). */
     val rechargeStatus: Int?,
+    /** Where the night stands within its status, 0 to 100. */
     val rechargeLevel: Int?,
     val fellAsleep: LocalDateTime?,
     val wokeUp: LocalDateTime?,
@@ -45,12 +46,28 @@ data class SleepNight(
     val heartRateVariability: Int?,
     val breathingRate: Float?,
     val breathingBaseline: Float?,
+    /** How the nervous system recovered against the usual, 1 (much below usual) to 5 (much above usual). */
+    val ansFeedback: Int? = null,
+    /** The nervous system's recovery of the night on a scale of about -10 to +10. */
+    val ansCharge: Float? = null,
+    /** Average time between two beats in the night and its usual value, milliseconds. */
+    val beatIntervalMs: Int? = null,
+    val beatIntervalBaselineMs: Int? = null,
+    /** Usual value of [heartRateVariability], milliseconds. */
+    val heartRateVariabilityBaseline: Int? = null,
+    /** How the sleep went against the usual, 1 (much below usual) to 5 (much above usual). */
+    val sleepFeedback: Int? = null,
+    /** Codes of the day's advice the watch picked for sleep, exercise and energy (1-based); null for none. */
+    val tipSleep: Int? = null,
+    val tipExercise: Int? = null,
+    val tipVitality: Int? = null,
 ) {
     /** True when the record holds nothing but "no data". */
     val isEmpty: Boolean
         get() = sleepScore == null && rechargeStatus == null && rechargeLevel == null && fellAsleep == null &&
             wokeUp == null && totalSleepMinutes == null && deepMinutes == null && lightMinutes == null &&
-            remMinutes == null && heartRateNight == null && breathingRate == null
+            remMinutes == null && heartRateNight == null && breathingRate == null && ansCharge == null &&
+            heartRateVariability == null && beatIntervalMs == null
 }
 
 /**
