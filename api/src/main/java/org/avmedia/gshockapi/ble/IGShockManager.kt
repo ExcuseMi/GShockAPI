@@ -89,6 +89,9 @@ interface GShock {
     /** Turns notifications on for one characteristic; true when the descriptor write result came. Called by the link's setup job only. */
     suspend fun subscribe(characteristic: UUID): Boolean = false
 
+    /** Asks Android for the short connection interval ([fast]) or the power-saving one; false when it could not be asked. */
+    fun requestConnectionSpeed(fast: Boolean): Boolean = false
+
     /** The connection interval Android last reported for this connection, in ms; null while it reported none. */
     fun connectionIntervalMs(): Double? = null
 
@@ -119,6 +122,9 @@ private class GShockManagerImpl(
     override var connectionState = ConnectionState.DISCONNECTED
     private lateinit var onConnected: OnConnectedType
 
+    /** The GATT of this connection, for the connection priority (not a queued GATT operation); null while there is none. */
+    @Volatile private var currentGatt: BluetoothGatt? = null
+
     /** The interval Android last reported for this connection (ms); null before its first report. */
     @Volatile private var intervalMs: Double? = null
 
@@ -146,6 +152,17 @@ private class GShockManagerImpl(
         }
     }
 
+    /**
+     * Straight to Android, not through the request queue: the queue holds every later write until Android reports new
+     * parameters, and it reports none when the watch refuses or nothing changes.
+     */
+    @SuppressLint("MissingPermission")
+    override fun requestConnectionSpeed(fast: Boolean): Boolean {
+        val gatt = currentGatt ?: return false
+        val priority = if (fast) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
+        return runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+    }
+
     /** The BLE library's own log from debug up: only its connection state line is used, for the status of a disconnect. */
     override fun getMinLogPriority(): Int = android.util.Log.DEBUG
 
@@ -155,7 +172,7 @@ private class GShockManagerImpl(
      */
     override fun log(priority: Int, message: String) {
         val status = DisconnectReason.statusOfDisconnect(message) ?: return
-        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(DisconnectReason.line(status, intervalMs, latencyEvents, timeoutUnits))
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(DisconnectReason.onDisconnect(status, System.currentTimeMillis(), intervalMs, latencyEvents, timeoutUnits))
     }
 
     override fun connectionIntervalMs(): Double? = intervalMs
@@ -308,6 +325,7 @@ private class GShockManagerImpl(
 
         close()
 
+        currentGatt = null
         intervalMs = null
         readCharacteristicHolder = null
         writeCharacteristicHolder = null
@@ -417,7 +435,8 @@ private class GShockManagerImpl(
                 }
             }
             connectionState = ConnectionState.DISCONNECTED
-            intervalMs = null
+            currentGatt = null
+        intervalMs = null
             latencyEvents = null
             timeoutUnits = null
 
@@ -437,6 +456,7 @@ private class GShockManagerImpl(
     @SuppressLint("NewApi", "MissingPermission")
     override fun isRequiredServiceSupported(gatt: BluetoothGatt): Boolean {
         Timber.i("isRequiredServiceSupported called, services found: ${gatt.services.size}")
+        currentGatt = gatt
         initCharacteristicsMap(gatt)
 
         gatt.getService(CasioConstants.WATCH_FEATURES_SERVICE_UUID)?.apply {

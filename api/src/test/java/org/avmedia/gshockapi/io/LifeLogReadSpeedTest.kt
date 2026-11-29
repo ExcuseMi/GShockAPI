@@ -142,14 +142,21 @@ class LifeLogReadSpeedTest {
     }
 
     /**
-     * The phone asks for no interval (up to 0.1.208 it asked for its high priority at the start and the watch's own short
-     * request came behind it): the read logs the link and ends with the close sequence, which asks the watch's long one.
+     * 0.1.210 asked for no interval and its reads took 31 to 34 s instead of 24 s: the phone asks for its high priority
+     * when the read starts and again when the transfer starts, never for the power-saving one (the watch's close sequence
+     * takes the link back to its long interval by itself).
      */
-    @Test fun theReadAsksForNoIntervalAndLogsTheLink() = runBlocking {
+    @Test fun theReadAsksForTheHighPriorityTwiceAndNeverForPowerSaving() = runBlocking {
         val watch = SlowLinkWatch(prepMs = 2_000L)
         install(watch)
+        val asked = CopyOnWriteArrayList<String>()
         WatchLink.link.gatt = object : LinkGatt {
             override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = watch.write(channel, frame)
+
+            override fun requestConnectionSpeed(fast: Boolean): Boolean {
+                asked += "fast=$fast after ${watch.reads.size} reads"
+                return true
+            }
 
             override fun connectionIntervalMs(): Double = watch.eventMs.toDouble()
 
@@ -157,10 +164,12 @@ class LifeLogReadSpeedTest {
         }
         singleSetup.onWatchSetupDone()
         H5600HealthIO.request(peek = true)
+        delay(500)
         val lines = TestLog.recentEvents()
-        assertTrue(lines.toString(), lines.any { it.contains("Link at the LifeLog transfer: 390 ms, latency 4") })
-        val phases = lines.single { it.contains("LifeLog phases (done): ") }
-        assertTrue(phases, Regex("""(wait \d+[.,]\d s, )?setup \d+[.,]\d s, ready \d+[.,]\d s \(\d+ polls?\), handshake \d+[.,]\d s, data \d+[.,]\d s \(0 packets, 0 blocks\), end \d+[.,]\d s; link 390 ms latency 4 to 390 ms latency 4""").containsMatchIn(phases))
+        assertEquals("asked at the start and when the transfer starts, before the first read", listOf("fast=true after 0 reads", "fast=true after 0 reads"), asked.toList())
+        assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog read (now 390 ms, latency 4)") })
+        assertTrue(lines.toString(), lines.any { it.contains("Link: short interval asked for the LifeLog transfer (now 390 ms, latency 4)") })
+        assertTrue(lines.toString(), lines.any { it.contains("LifeLog phases (done): ") })
         assertTrue(lines.toString(), lines.any { Regex("LifeLog end: close sequence ok in \\d+ ms$").containsMatchIn(it) })
     }
 
@@ -171,7 +180,7 @@ class LifeLogReadSpeedTest {
         singleSetup.onWatchSetupDone()
         assertNotNull(H5600HealthIO.request(peek = true))
         val lines = TestLog.recentEvents()
-        assertTrue(lines.toString(), lines.any { it.contains("Link at the LifeLog transfer: interval unknown") })
+        assertTrue(lines.toString(), lines.any { it.contains("Link: the short interval could not be asked for the LifeLog transfer (now interval unknown)") })
         assertTrue(lines.toString(), lines.any { it.contains("LifeLog phases (done): ") })
         assertEquals(listOf(0x43, 0x28), watch.reads.toList())
     }

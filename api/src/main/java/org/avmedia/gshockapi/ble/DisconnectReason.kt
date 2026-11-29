@@ -5,6 +5,40 @@ package org.avmedia.gshockapi.ble
  * one log line per disconnect: who ended it (the watch, the phone, or nobody: the link was lost).
  */
 object DisconnectReason {
+    /**
+     * The GBX-H5600 ends the link itself (0x13) about 51 s after the last frame that follows a transfer: its design,
+     * not a link problem. A 0x13 this soon after a transfer ended counts as that.
+     */
+    const val AFTER_TRANSFER_MS = 60_000L
+
+    /** A disconnect: its status, when it came and whether it was the watch's own end after a transfer. */
+    data class Ended(val status: Int, val atMs: Long, val afterTransfer: Boolean)
+
+    /** When the last LifeLog, workout or tide transfer ended (phone time, ms); 0 before any. */
+    @Volatile var lastTransferEndMs: Long = 0L
+
+    /** The last disconnect this process saw; null before any. */
+    @Volatile var last: Ended? = null
+        private set
+
+    /** A transfer job ended now. */
+    fun onTransferEnded(now: Long = System.currentTimeMillis()) { lastTransferEndMs = now }
+
+    /** The watch ended the link [sinceTransferEndMs] after a transfer, as it does after each one. Pure. */
+    fun afterTransfer(status: Int, sinceTransferEndMs: Long?): Boolean =
+        status == 0x13 && sinceTransferEndMs != null && sinceTransferEndMs in 0..AFTER_TRANSFER_MS
+
+    /** Keeps a disconnect with [status] at [now] as [last] and gives its log line. */
+    fun onDisconnect(status: Int, now: Long, intervalMs: Double?, latency: Int?, timeoutUnits: Int?): String {
+        val since = lastTransferEndMs.takeIf { it > 0L }?.let { now - it }
+        val expected = afterTransfer(status, since)
+        last = Ended(status, now, expected)
+        return line(status, intervalMs, latency, timeoutUnits, if (expected) since else null)
+    }
+
+    /** The disconnect that is being handled at [now] (within [withinMs]) was the watch's own end after a transfer. */
+    fun endedAfterTransfer(now: Long = System.currentTimeMillis(), withinMs: Long = 10_000L): Boolean =
+        last?.let { it.afterTransfer && now - it.atMs in 0..withinMs } == true
     private val STATE_CHANGE = Regex("""Connection state changed with status: (\d+) and new state: (\d+)""")
 
     /** The status of a "disconnected" state change in a line of the BLE library's own log; null for every other line. */
@@ -30,13 +64,17 @@ object DisconnectReason {
         else -> "reason not known"
     }
 
-    /** The line for a disconnect with the link's last reported parameters (null: none reported on this connection). */
-    fun line(status: Int, intervalMs: Double?, latency: Int?, timeoutUnits: Int?): String {
+    /**
+     * The line for a disconnect with the link's last reported parameters (null: none reported on this connection).
+     * [afterTransferMs]: the watch's own end that long after a transfer ([afterTransfer]), said as expected.
+     */
+    fun line(status: Int, intervalMs: Double?, latency: Int?, timeoutUnits: Int?, afterTransferMs: Long? = null): String {
         val link =
             if (intervalMs == null) "no link interval reported"
             else "link interval %.0f ms".format(intervalMs) +
                 (if (latency == null) "" else ", latency $latency") +
                 (if (timeoutUnits == null) "" else ", timeout %.0f s".format(timeoutUnits / 100.0))
-        return "Link ended: ${text(status)}; $link"
+        val why = if (afterTransferMs != null) "status 0x%02X, the watch ended the link after the transfer, as it does (%d s after it)".format(status, afterTransferMs / 1000) else text(status)
+        return "Link ended: $why; $link"
     }
 }

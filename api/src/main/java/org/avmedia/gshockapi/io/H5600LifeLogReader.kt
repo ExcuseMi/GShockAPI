@@ -248,9 +248,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         requestStartedMs = System.currentTimeMillis()
         try {
             if (!watchSetupReady()) return StepCounterData.unavailable()
+            // The short connection interval for the read; see [TransferLinkSpeed].
+            link.speed.ask("LifeLog read")
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
-            // exchange); one transfer at a time. The phone asks for no interval: the watch sets it (see [TransferLinkSpeed]).
-            return when (val out = link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.note("LifeLog transfer"); runAttempts(peek, this) }.await()) {
+            // exchange); one transfer at a time. The short interval is asked again when the transfer really starts.
+            return when (val out = link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.ask("LifeLog transfer"); runAttempts(peek, this) }.await()) {
                 is JobOutcome.Done -> out.value
                 is JobOutcome.Failed -> {
                     lastError =

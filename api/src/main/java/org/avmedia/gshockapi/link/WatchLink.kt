@@ -39,6 +39,12 @@ interface LinkGatt : WatchTransport {
     /** Whether this connection has the service of [handle]: null while its services are not known (or a fake does not say). */
     fun serviceFound(handle: GetSetMode): Boolean? = null
 
+    /**
+     * Asks the phone's radio for the short connection interval ([fast]) or the power-saving one. It is a request only: the
+     * watch may refuse it or ask for its own interval later. False when it could not be asked (no link, a fake).
+     */
+    fun requestConnectionSpeed(fast: Boolean): Boolean = false
+
     /** The connection interval the phone last reported for this connection, in ms; null while it reported none. */
     fun connectionIntervalMs(): Double? = null
 
@@ -94,7 +100,7 @@ class WatchLink internal constructor(
     /** This link's LifeLog and workout transfers: what runs, waits or failed on them is this watch's alone. */
     val transfers: LinkTransfers = LinkTransfers(this)
 
-    /** The connection interval of this link at the points of a transfer, for the log (the watch sets it, the phone asks none). */
+    /** The phone's ask for the short connection interval at the points of a transfer (the watch takes it back itself). */
     val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt })
 
     /** This link's notification texts: its watch's gate (`3D`, the MTU) and one text at a time, held while a transfer runs. */
@@ -170,8 +176,10 @@ class WatchLink internal constructor(
                 name, TRANSFERS, JobPriority.BACKGROUND, deadlineMs, OnDisconnect.CANCEL,
                 settleMs = if (quiet) JobSpec.TRANSFER_SETTLE_MS else 0L, startsQuiet = quiet,
             ),
-            block,
-        )
+        ) {
+            // The watch ends the link about 51 s after a transfer by itself: its disconnect is told apart by this time.
+            try { block() } finally { org.avmedia.gshockapi.ble.DisconnectReason.onTransferEnded() }
+        }
 
     /**
      * The GATT is up and its services are known. The setup runs as one job before every other: each subscription after
