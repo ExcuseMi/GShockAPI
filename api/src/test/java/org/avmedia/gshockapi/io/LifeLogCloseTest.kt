@@ -28,13 +28,15 @@ import org.junit.rules.Timeout
  * `07 2E id len` (echoed, then the block ack `07` + 14 zeros), then the next block or END. It answers every kind-4 write
  * with `04 00` unless [answerClose] is false after END. [ownSeven]: after the first block ack it sends its own convoy `07`
  * and waits for the ack once more. [stall]: silent after the first fragment. Every write is kept in [writes] ("D:" DRSP,
- * "C:" convoy), and "END" where the watch sent END.
+ * "C:" convoy), and "END" where the watch sent END. [preparing]: the first poll gets `00 01 07` (in preparation) and the
+ * watch reports ready on its own 300 ms later, inside the reader's 2 s wait.
  */
 private class ClosingWatch(
     private val blocks: Int = 2,
     private val answerClose: Boolean = true,
     private val ownSeven: Boolean = false,
     private val stall: Boolean = false,
+    private val preparing: Boolean = false,
 ) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val writes = CopyOnWriteArrayList<String>()
@@ -42,6 +44,7 @@ private class ClosingWatch(
     @Volatile private var done = 0
     @Volatile private var sevenSent = false
     @Volatile private var endSent = false
+    @Volatile private var polls = 0
 
     private fun later(block: () -> Unit) {
         scope.launch {
@@ -83,7 +86,16 @@ private class ClosingWatch(
                 }
             }
             WatchChannel.CONVOY -> when {
-                f.size == 3 && f.all { it == 0 } -> later { convoy(0, 0, 0) }
+                f.size == 3 && f.all { it == 0 } ->
+                    if (preparing && ++polls == 1) {
+                        later { convoy(0x00, 0x01, 0x07) }
+                        scope.launch {
+                            delay(300)
+                            convoy(0, 0, 0)
+                        }
+                    } else {
+                        later { convoy(0, 0, 0) }
+                    }
                 f[0] == 0x04 -> if (answerClose || !endSent) later { convoy(0x04, 0x00) }
                 f[0] == 0x06 -> { sixSeen++; later { convoy(0x06, 0xFA, 0, 2, 0, 0, 0, 0, 0) } }
                 f[0] == 0x07 -> if (ownSeven && !sevenSent) {
@@ -116,7 +128,7 @@ class LifeLogCloseTest {
 
     private val savedQueue = WatchLink.queue
     private val reader get() = WatchLink.transfers.lifeLog
-    private val saved = listOf(reader.stallMs, reader.closeReplyMs, reader.ackResendMs)
+    private val saved = listOf(reader.stallMs, reader.closeReplyMs, reader.ackResendMs, reader.retryPauseMs)
 
     private val query = "C:04 00 00 00 00 00 00 00 00 00"
     private val longInterval = "C:04 01 30 01 40 01 04 00 DC 05"
@@ -130,6 +142,7 @@ class LifeLogCloseTest {
         singleSetup.onWatchSetupDone()
         reader.closeReplyMs = 500
         reader.ackResendMs = 300
+        reader.retryPauseMs = 50
         TestLog.clear()
     }
 
@@ -138,6 +151,7 @@ class LifeLogCloseTest {
         reader.stallMs = saved[0]
         reader.closeReplyMs = saved[1]
         reader.ackResendMs = saved[2]
+        reader.retryPauseMs = saved[3]
         reader.ending = H5600LifeLogSync.ENDING
         WatchLink.queue = savedQueue
         singleSetup.reset()
@@ -197,16 +211,28 @@ class LifeLogCloseTest {
         assertTrue(TestLog.recentEvents().any { it.endsWith("LifeLog end: END echoed (ending ECHO)") })
     }
 
-    @Test fun aStallAbortsAndClosesTheSession() {
+    @Test fun onlyTheLastStalledAttemptAbortsAndClosesTheSession() {
         reader.stallMs = 300
         val watch = ClosingWatch(stall = true)
         read(watch)
         val w = watch.writes.toList()
+        val start = "D:00 2E FF FF FF FF FF"
+        assertEquals("one abort, after the last attempt: $w", 1, w.count { it == "C:03 01" })
+        assertEquals(w.toString(), 1, w.count { it == "D:03 2E" })
         val abort = w.indexOf("C:03 01")
-        assertTrue(w.toString(), abort > 0)
+        assertTrue(w.toString(), abort > w.lastIndexOf(start))
         assertEquals(w.toString(), listOf("C:03 01", "D:03 2E", query, longInterval), w.subList(abort, abort + 4))
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.any { Regex("LifeLog end: aborted \\(stalled\\), close sequence ok in \\d+ ms$").containsMatchIn(it) })
+        assertEquals(lines.toString(), 2, lines.count { it.endsWith("LifeLog end: stalled, no abort (another attempt follows)") })
         assertTrue("no END echo: $w", w.none { it.startsWith("D:04 2E") })
+    }
+
+    @Test fun readyDuringThePreparingWaitSendsNoFurtherPoll() {
+        val watch = ClosingWatch(preparing = true)
+        read(watch)
+        val w = watch.writes.toList()
+        assertEquals("one poll only: $w", 1, w.count { it == "C:00 00 00" })
+        assertEquals(w.toString(), listOf(query, longInterval), afterEnd(watch))
     }
 }

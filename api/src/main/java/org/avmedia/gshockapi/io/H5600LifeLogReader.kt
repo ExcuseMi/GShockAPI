@@ -93,6 +93,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     /** After the watch's own convoy `07`: no next block within this long sends the block ack once more. */
     @Volatile internal var ackResendMs = 3_000L
 
+    /** The pause before a further attempt starts (right after a failed one the watch passed the handshake but sent no data). */
+    @Volatile internal var retryPauseMs = 1_500L
+
     /** How a transfer ends ([H5600LifeLogSync.ENDING]; a test seam). */
     @Volatile internal var ending: LifeLogEnding = H5600LifeLogSync.ENDING
 
@@ -313,10 +316,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                     "LifeLog data failed, trying again (attempt $attempt of $MAX_TRANSFER_ATTEMPTS)"
                 }
             // What waited for the end of the last attempt (the answer to a `39` of the watch, a text) goes out first.
-            if (attempt > 1) job.yieldPoint()
+            if (attempt > 1) {
+                delay(retryPauseMs.milliseconds)
+                job.yieldPoint()
+            }
             val outcome =
                 if (linkLostDuringRequest)AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
-                else runAttempt(ZoneId.systemDefault(), peek, job)
+                else runAttempt(ZoneId.systemDefault(), peek, job, last = attempt == MAX_TRANSFER_ATTEMPTS)
             if (outcome.lost || linkLostDuringRequest) {
                 lastError = "The watch disconnected during the LifeLog read. It is read again at the next connection."
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped: the link dropped (attempt $attempt)")
@@ -333,8 +339,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         return StepCounterData.unavailable()
     }
 
-    /** One attempt: setup, START, polls, then the data. restart = true when the watch stopped answering. */
-    private suspend fun runAttempt(zone: ZoneId, peek: Boolean, job: JobScope): AttemptOutcome {
+    /**
+     * One attempt: setup, START, polls, then the data. restart = true when the watch stopped answering. [last]: no attempt
+     * follows this one.
+     */
+    private suspend fun runAttempt(zone: ZoneId, peek: Boolean, job: JobScope, last: Boolean): AttemptOutcome {
         val transfer = Transfer(syncFor(peek), zone)
         val attemptStartedMs = System.currentTimeMillis()
         // The wait for the link belongs to the first attempt only.
@@ -391,15 +400,26 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 !completed -> "timed out"
                 else -> "done"
             }
-            // The watch is not left in the middle of its session: END gets the close sequence, the rest the abort first.
-            if (!transfer.lost) {
-                if (outcome == "done") endTransfer(transfer, job) else abortTransfer(transfer, job, outcome)
+            // END gets the close sequence. An attempt without END gets the abort only when no attempt follows: right after
+            // the abort the next attempt passed the handshake but the watch announced no data (before 89f7f5d every retry
+            // without the abort recovered).
+            if (!transfer.lost && outcome == "done") endTransfer(transfer, job)
+            if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
+            val failed =
+                when {
+                    transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true)
+                    transfer.stalled -> afterStall(transfer, stepGoal)
+                    else -> null
+                }
+            if (outcome != "done") {
+                if (failed?.restart == true && !last) {
+                    org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: $outcome, no abort (another attempt follows)")
+                } else {
+                    abortTransfer(transfer, job, outcome)
+                }
             }
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
-            if (transfer.silent) {
-                return AttemptOutcome(StepCounterData.unavailable(), restart = true)
-            }
-            if (transfer.stalled) return afterStall(transfer, stepGoal)
+            if (failed != null) return failed
             if (!completed) {
                 lastError = "The sync did not finish. Open the Health screen to try again."
             }
@@ -578,7 +598,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 Timber.w("H5600: watch busy${if (preparing) " (in preparation)" else ""}, retry #$notReady")
                 delay((if (preparing) PREPARING_RETRY_MS else POLL_REPLY_TIMEOUT_MS).milliseconds)
             }
-            synchronized(lock) { transfer.phases?.pollSent() }
+            // The watch may have become ready during the wait: a poll then lands in the middle of the handshake.
+            val send = synchronized(lock) {
+                (transfer.sync.isPolling && !transfer.finished.isCompleted).also { if (it) transfer.phases?.pollSent() }
+            }
+            if (!send) break
             transfer.outbox.trySend(H5600Write(H5600Channel.CONVOY, byteArrayOf(0x00, 0x00, 0x00)))
         }
     }
