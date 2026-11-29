@@ -93,6 +93,9 @@ class H5600SettingsTest {
 
     private val oracles: List<Oracle> = listOf(
         Oracle(Keys.AUTO_LIGHT, LightSettingsCodec.AUTO_LIGHT_BYTES, LightSettingsCodec::autoLight, { f, v -> LightSettingsCodec.withAutoLight(f, v as Boolean) }, basics, listOf(true, false)),
+        Oracle(Keys.TIME_FORMAT, LightSettingsCodec.AUTO_LIGHT_BYTES, { f -> if (f.size >= 3 && f[0] == 0x13.toByte()) (if (f[1].toInt() and 1 != 0) "24h" else "12h") else null },
+            { f, v -> if (f.size >= 3 && f[0] == 0x13.toByte() && v in listOf("12h", "24h")) f.copyOf().also { it[1] = ((f[1].toInt() and 0xFE) or (if (v == "24h") 1 else 0)).toByte() } else null },
+            basics, listOf("12h", "24h", "36h")),
         Oracle(Keys.LIGHT_DURATION, LightSettingsCodec.DURATION_BYTES, LightSettingsCodec::duration, { f, v -> LightSettingsCodec.withDuration(f, v as String) }, basics, listOf("short", "long", "medium")),
         Oracle(Keys.LENGTH_UNIT, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.unit?.let { if (it == LengthUnit.MILES) "miles" else "km" } },
             { f, v -> BasicHealthFieldsCodec.withUnit(f, if (v == "miles") LengthUnit.MILES else LengthUnit.KM) }, basics, listOf("km", "miles")),

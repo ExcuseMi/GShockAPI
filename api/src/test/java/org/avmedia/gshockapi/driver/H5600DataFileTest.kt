@@ -74,6 +74,17 @@ class H5600DataFileTest {
         assertNull(dec(Keys.AUTO_LIGHT, frame(0x13, 1)))
     }
 
+    @Test fun timeFormatIsBitZeroOfTheFirstFlags() {
+        // As a GBX-H5600 sent it (auto light off, 24 hours, night 22:00 to 09:30).
+        val f = frame(0x13, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x16, 0, 0x09, 0x1E)
+        assertEquals("24h", dec(Keys.TIME_FORMAT, f))
+        val twelve = enc(Keys.TIME_FORMAT, f, "12h")!!
+        assertEquals(0x04, twelve[1].toInt())
+        assertEquals("12h", dec(Keys.TIME_FORMAT, twelve))
+        assertEquals(false, dec(Keys.AUTO_LIGHT, twelve))
+        assertArrayEquals(f, enc(Keys.TIME_FORMAT, twelve, "24h"))
+    }
+
     @Test fun unitAndStepReminderMatchTheBasicFieldsCodec() {
         for (flags in listOf(0b0010_0100, 0b0000_0010, 0b0000_0001, 0b0010_0111)) {
             val f = basic(flags)

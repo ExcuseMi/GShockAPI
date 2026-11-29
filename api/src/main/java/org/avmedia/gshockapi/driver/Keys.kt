@@ -37,6 +37,7 @@ data class TimeSync(val timeZone: String, val timeMs: Long? = null, val offsetMs
 object Keys {
     val AUTO_LIGHT = Key.of<Boolean>("light.auto_light")
     val LIGHT_DURATION = Key.of<String>("light.duration")
+    val TIME_FORMAT = Key.of<String>("time.format")
     val LENGTH_UNIT = Key.of<String>("units.length")
     val STEP_REMINDER = Key.of<Boolean>("steps.reminder")
     val STEP_GOAL = Key.of<Int>("steps.goal")

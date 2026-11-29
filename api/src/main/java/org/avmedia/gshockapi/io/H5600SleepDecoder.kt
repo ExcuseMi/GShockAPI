@@ -109,7 +109,7 @@ object H5600SleepDecoder {
         val recordDate = Bcd.date(record, 0) ?: return null
         val buffer = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN)
         fun u8(at: Int) = Bcd.validU8(record[at])
-        fun u16(at: Int) = (buffer.getShort(at).toInt() and 0xFFFF).takeIf { it < 0xFFFE }
+        fun u16(at: Int) = (buffer.getShort(at).toInt() and 0xFFFF).takeIf { it < 0xFE00 } // FE FE or FF FF: no data
         fun float(at: Int) = buffer.getFloat(at).takeIf { it.isFinite() && it > 0f && it < MAX_BREATHING }
         fun feedback(at: Int) = u8(at)?.takeIf { it in 1..5 }
         // A signed byte; 0x7E and -2 mark "no tip".
