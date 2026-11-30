@@ -60,8 +60,10 @@ object Keys {
     val NOTIFICATION_SOUND = Key.of<String>("notifications.sound")
     val NOTIFICATION_VIBRATION = Key.of<String>("notifications.vibration")
     val NOTIFICATION_PATTERN = Key.of<String>("notifications.pattern")
-    val NOTIFICATION_LANGUAGE = Key.of<Int>("notifications.language")
-    val NOTIFICATION_OFF_AT_NIGHT = Key.of<Int>("notifications.off_at_night")
+    /** Text direction of the notifications: left_to_right or right_to_left (Arabic). The id keeps its old name. */
+    val NOTIFICATION_LANGUAGE = Key.of<String>("notifications.language")
+    /** When the watch shows no notifications: always (never quiet), except_training, except_night, except_training_or_night, off. */
+    val NOTIFICATION_OFF_AT_NIGHT = Key.of<String>("notifications.off_at_night")
 
     // Code keys: settings whose layout a data file cannot say (the H5600 driver's code).
     /** Whole centimetres; the driver converts for a watch that counts in inches. */

@@ -72,7 +72,11 @@ class H5600SettingsTest {
         frame(0x42, 3, 0, 0, 0, 0, 1), frame(0x42, 0, 0, 0, 0, 0, 4), frame(0x42, 0, 0, 0, 0), frame(0x42, 0x05, 0x3D, 0x11, 0x22, 0x33))
     private fun manager(cmd: Int = 0x30, lang: Int = 0x01, night: Int = 0b0000_0100, popUp: Int = 1) =
         frame(0x3D, cmd, lang, 0xA5, 0, 0, 0, night, 0, 0, 0, 0, 0, 0, 0x5A, 0, 0, popUp)
-    private val managers = listOf(manager(), manager(lang = 0xFE, night = 0xFF), manager(lang = 3, night = 0), frame(0x3D, 0x30, 1, 2, 3), frame(0x3D, 0x30, 1, 2, 3, 4, 5, 6))
+    private val managers = listOf(manager(), manager(lang = 0xFE, night = 0xFF), manager(lang = 3, night = 0), manager(lang = 0, night = 0b1111_0101),
+        manager(lang = 0xFC, night = 0b0000_0010), frame(0x3D, 0x30, 1, 2, 3), frame(0x3D, 0x30, 1, 2, 3, 4, 5, 6))
+    private val directions = mapOf(0 to "left_to_right", 1 to "right_to_left")
+    private val quiets = mapOf(0 to "always", 2 to "except_training", 4 to "except_night", 6 to "except_training_or_night", 7 to "off")
+    private fun raw(names: Map<Int, String>, v: Any?) = names.entries.firstOrNull { it.value == v }?.key ?: -1
     private fun profile(vararg v: Int) = ProfileCodec.flip(frame(0x45, *v))
     private val profiles = listOf(
         frame(0x45, 0x00, 0x97, 0xFE, 0x9B, 0xFF, 0x6F, 0xE6, 0xF8, 0xF6, 0xAA), frame(0x45, 0x01, 0x97, 0xFE, 0x9B, 0xFF, 0x6F, 0xE6, 0xF8, 0xF6, 0xAA),
@@ -128,10 +132,10 @@ class H5600SettingsTest {
             { f, v -> NotificationSoundCodec.withVibrationMode(f, soundModes.indexOf(v)) }, sounds, soundModes),
         Oracle(Keys.NOTIFICATION_PATTERN, NotificationSoundCodec.PATTERN_BYTES, { f -> NotificationSoundCodec.parse(f)?.pattern?.let(patterns::getOrNull) },
             { f, v -> NotificationSoundCodec.withPattern(f, patterns.indexOf(v)) }, sounds, patterns + "pattern_d"),
-        Oracle(Keys.NOTIFICATION_LANGUAGE, NotificationManagerCodec.LANGUAGE_BYTES, { f -> NotificationManagerCodec.parse(f)?.language },
-            { f, v -> NotificationManagerCodec.withLanguage(f, v as Int) }, managers, listOf(0, 1, 2, 3, 4)),
-        Oracle(Keys.NOTIFICATION_OFF_AT_NIGHT, NotificationManagerCodec.NIGHT_BYTES, { f -> NotificationManagerCodec.parse(f)?.offAtNight },
-            { f, v -> NotificationManagerCodec.withOffAtNight(f, v as Int) }, managers, listOf(0, 1, 2, 3, 4)),
+        Oracle(Keys.NOTIFICATION_LANGUAGE, NotificationManagerCodec.DIRECTION_BYTES, { f -> NotificationManagerCodec.parse(f)?.direction?.let(directions::get) },
+            { f, v -> NotificationManagerCodec.withTextDirection(f, raw(directions, v)) }, managers, directions.values + "top_to_bottom"),
+        Oracle(Keys.NOTIFICATION_OFF_AT_NIGHT, NotificationManagerCodec.QUIET_BYTES, { f -> NotificationManagerCodec.parse(f)?.quiet?.let(quiets::get) },
+            { f, v -> NotificationManagerCodec.withQuiet(f, raw(quiets, v)) }, managers, quiets.values + "sometimes"),
         Oracle(Keys.HEIGHT_CM, ProfileCodec.BYTES, { f -> ProfileCodec.parse(f)?.heightCm },
             { f, v -> ProfileCodec.parse(f)?.let { p -> ProfileCodec.withHeightAndWeight(f, if (p.imperialLength) Math.round((v as Int) / 2.54).toInt() else v as Int, p.weight) } },
             profiles, listOf(99, 100, 170, 183, 250, 251)),
@@ -181,12 +185,18 @@ class H5600SettingsTest {
     @Test fun theNotificationManagerIsReadBackWithItsReadCommand() {
         val s = driver.frameSetting(Keys.NOTIFICATION_LANGUAGE.id)!!
         val before = manager()
-        val written = s.encode(before, 2)!!
-        assertEquals(NotificationManagerCodec.LANGUAGE_CHANGED, written[1].toInt())
+        val written = s.encode(before, "left_to_right")!!
+        assertEquals(NotificationManagerCodec.DIRECTION_CHANGED, written[1].toInt())
         assertArrayEquals(NotificationManagerCodec.expectedBack(before, written), s.expectedBack(before, written))
-        assertArrayEquals(before, s.encode(before, 1)) // the same value: nothing to write
+        assertArrayEquals(before, s.encode(before, "right_to_left")) // the same value: nothing to write
         val night = driver.frameSetting(Keys.NOTIFICATION_OFF_AT_NIGHT.id)!!
-        assertEquals(NotificationManagerCodec.NIGHT_CHANGED, night.encode(before, 3)!![1].toInt())
+        assertEquals(NotificationManagerCodec.QUIET_CHANGED, night.encode(before, "off")!![1].toInt())
+        // A direction the file does not know (2) reads as unknown and is not written over; the quiet setting of the same frame still works.
+        val unknownDirection = manager(lang = 2, night = 0b0000_0110)
+        assertEquals(null, s.decode(unknownDirection))
+        assertEquals(null, s.encode(unknownDirection, "left_to_right"))
+        assertEquals("except_training_or_night", night.decode(unknownDirection))
+        assertEquals(0b0000_0111, night.encode(unknownDirection, "off")!![7].toInt())
     }
 
     @Test fun theActivityListIsComparedOnItsSlotsOnly() {
@@ -231,10 +241,10 @@ class H5600SettingsTest {
         assertEquals(DriverResult.Ok(180), bound.get(Keys.HEIGHT_CM))
         assertEquals(DriverResult.Ok(Unit), bound.set(Keys.activity("Interval timer"), true))
         assertEquals(DriverResult.Ok(true), bound.get(Keys.activity("Interval timer")))
-        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.NOTIFICATION_LANGUAGE, 2)) // read back with 30, compared as the watch answers
-        assertEquals(DriverResult.Ok(2), bound.get(Keys.NOTIFICATION_LANGUAGE))
+        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.NOTIFICATION_LANGUAGE, "left_to_right")) // read back with 30, compared as the watch answers
+        assertEquals(DriverResult.Ok("left_to_right"), bound.get(Keys.NOTIFICATION_LANGUAGE))
         val before = watch.writes
-        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.NOTIFICATION_LANGUAGE, 2))
+        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.NOTIFICATION_LANGUAGE, "left_to_right"))
         assertEquals(before, watch.writes) // unchanged: nothing written
         assertTrue(bound.set(Keys.FACE, 4) is DriverResult.Unsupported) // a DW-H5600 has 3 faces
     }
