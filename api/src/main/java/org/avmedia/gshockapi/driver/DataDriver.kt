@@ -16,7 +16,7 @@ open class DataDriver(val file: DataFile) : WatchDriver {
     override fun matches(advertisedName: String): Boolean = file.model(advertisedName) != null
 
     override fun capabilities(conn: WatchConnection): Set<String> =
-        file.model(conn.name)?.let { file.capabilities + it.capabilitiesAdd }.orEmpty()
+        file.model(conn.name)?.capabilities(file.capabilities).orEmpty()
 
     protected fun unsupported(key: Key<*>, conn: WatchConnection): DriverResult.Unsupported? = when {
         file.model(conn.name) == null -> DriverResult.Unsupported(key.id, "${conn.name} is not a ${file.id} watch")

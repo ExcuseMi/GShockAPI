@@ -5,7 +5,10 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 /** One model a data file matches, by its exact name (the advertised name without "CASIO "). */
-data class ModelEntry(val name: String, val faces: Int?, val capabilitiesAdd: Set<String>)
+data class ModelEntry(val name: String, val faces: Int?, val capabilitiesAdd: Set<String>, val capabilitiesRemove: Set<String> = emptySet()) {
+    /** The family's capabilities for this model: plus its extras, minus what it lacks. */
+    fun capabilities(family: Set<String>): Set<String> = family + capabilitiesAdd - capabilitiesRemove
+}
 
 /** One field of a record (an alarm slot): [byte] counts from the record start. */
 data class RecordField(val name: String, val type: String, val byte: Int, val mask: Int, val max: Int?)
@@ -118,7 +121,7 @@ data class DataFile(
                 codeDriver = root.str("code_driver"),
                 models = root.getAsJsonArray("models").map { m ->
                     val o = m.asJsonObject
-                    ModelEntry(o.str("name")!!, o.int("faces"), o.strings("capabilities_add").toSet())
+                    ModelEntry(o.str("name")!!, o.int("faces"), o.strings("capabilities_add").toSet(), o.strings("capabilities_remove").toSet())
                 },
                 capabilities = root.strings("capabilities").toSet(),
                 settings = root.getAsJsonArray("settings").map { setting(it.asJsonObject) }.associateBy { it.key },

@@ -47,7 +47,7 @@ object Drivers {
 
     /** The capability ids of [advertisedName]'s data file (empty without a data-file driver; a [ProtocolDriver] has none). */
     fun capabilities(advertisedName: String): Set<String> =
-        (driverFor(advertisedName) as? DataDriver)?.let { d -> d.file.model(advertisedName)?.let { d.file.capabilities + it.capabilitiesAdd } }.orEmpty()
+        (driverFor(advertisedName) as? DataDriver)?.let { d -> d.file.model(advertisedName)?.capabilities(d.file.capabilities) }.orEmpty()
 
     /** The alarm slots of [advertisedName] (the records of its alarms setting), null without a driver that has them. */
     fun alarmCount(advertisedName: String): Int? =
