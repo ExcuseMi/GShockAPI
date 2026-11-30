@@ -38,6 +38,8 @@ object Keys {
     val AUTO_LIGHT = Key.of<Boolean>("light.auto_light")
     val LIGHT_DURATION = Key.of<String>("light.duration")
     val TIME_FORMAT = Key.of<String>("time.format")
+    /** Language of the weekday on the watch: english, spanish, french, german, italian, russian. */
+    val WEEKDAY_LANGUAGE = Key.of<String>("time.weekday_language")
     val LENGTH_UNIT = Key.of<String>("units.length")
     val STEP_REMINDER = Key.of<Boolean>("steps.reminder")
     val STEP_GOAL = Key.of<Int>("steps.goal")

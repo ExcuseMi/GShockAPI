@@ -76,6 +76,12 @@ class H5600SettingsTest {
         manager(lang = 0xFC, night = 0b0000_0010), frame(0x3D, 0x30, 1, 2, 3), frame(0x3D, 0x30, 1, 2, 3, 4, 5, 6))
     private val directions = mapOf(0 to "left_to_right", 1 to "right_to_left")
     private val quiets = mapOf(0 to "always", 2 to "except_training", 4 to "except_night", 6 to "except_training_or_night", 7 to "off")
+    private val weekdays = listOf("english", "spanish", "french", "german", "italian", "russian")
+    /** 0x13 frames for the weekday language: its byte is frame byte 5 (value index 4). */
+    private val weekdayFrames = basics + listOf(3, 5, 6, 0xFF).map { b -> basic().also { it[5] = b.toByte() } } +
+        listOf(frame(0x13, 1, 2, 3, 4, 2), frame(0x13, 1, 2, 3, 4), basic(nightStart = 24).also { it[5] = 4 })
+    private fun weekdayReadable(f: ByteArray) = f.size >= 6 && f[0] == 0x13.toByte() &&
+        (f.size < 17 || BasicHealthFieldsCodec.parse(f) != null)
     private fun raw(names: Map<Int, String>, v: Any?) = names.entries.firstOrNull { it.value == v }?.key ?: -1
     private fun profile(vararg v: Int) = ProfileCodec.flip(frame(0x45, *v))
     private val profiles = listOf(
@@ -100,6 +106,9 @@ class H5600SettingsTest {
         Oracle(Keys.TIME_FORMAT, LightSettingsCodec.AUTO_LIGHT_BYTES, { f -> if (f.size >= 3 && f[0] == 0x13.toByte()) (if (f[1].toInt() and 1 != 0) "24h" else "12h") else null },
             { f, v -> if (f.size >= 3 && f[0] == 0x13.toByte() && v in listOf("12h", "24h")) f.copyOf().also { it[1] = ((f[1].toInt() and 0xFE) or (if (v == "24h") 1 else 0)).toByte() } else null },
             basics, listOf("12h", "24h", "36h")),
+        Oracle(Keys.WEEKDAY_LANGUAGE, setOf(5), { f -> if (weekdayReadable(f)) weekdays.getOrNull(f[5].toInt() and 0xFF) else null },
+            { f, v -> if (weekdayReadable(f) && weekdays.getOrNull(f[5].toInt() and 0xFF) != null && v in weekdays) f.copyOf().also { it[5] = weekdays.indexOf(v).toByte() } else null },
+            weekdayFrames, weekdays + "dutch"),
         Oracle(Keys.LIGHT_DURATION, LightSettingsCodec.DURATION_BYTES, LightSettingsCodec::duration, { f, v -> LightSettingsCodec.withDuration(f, v as String) }, basics, listOf("short", "long", "medium")),
         Oracle(Keys.LENGTH_UNIT, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.unit?.let { if (it == LengthUnit.MILES) "miles" else "km" } },
             { f, v -> BasicHealthFieldsCodec.withUnit(f, if (v == "miles") LengthUnit.MILES else LengthUnit.KM) }, basics, listOf("km", "miles")),
@@ -180,6 +189,25 @@ class H5600SettingsTest {
         val frameKeys = file.settings.values.filter { it.type != "records" && it.key != "sound.mode" }.map { it.key } +
             file.capabilities.filter { it.startsWith("profile.") || it.startsWith("activities.") }
         assertEquals(frameKeys.toSet() - tested, emptySet<String>())
+    }
+
+    @Test fun theWeekdayLanguageChangesOnlyItsByte() {
+        val s = driver.frameSetting(Keys.WEEKDAY_LANGUAGE.id)!!
+        // As a GBX-H5600 sent it, with the weekday in German, miles, step reminder on and night 22:00 to 09:30.
+        val f = frame(0x13, 0x05, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0b0000_0011, 0x16, 0, 0x09, 0x1E)
+        assertEquals("german", s.decode(f))
+        val russian = s.encode(f, "russian")!!
+        assertEquals(5, russian[5].toInt())
+        for (i in f.indices) if (i != 5) assertEquals("byte $i", f[i], russian[i])
+        assertEquals(TimeOfDay(22, 0), driver.frameSetting(Keys.NIGHT_START.id)!!.decode(russian))
+        assertEquals(TimeOfDay(9, 30), driver.frameSetting(Keys.NIGHT_END.id)!!.decode(russian))
+        assertEquals(true, driver.frameSetting(Keys.STEP_REMINDER.id)!!.decode(russian))
+        assertEquals("miles", driver.frameSetting(Keys.LENGTH_UNIT.id)!!.decode(russian))
+        assertArrayEquals(f, s.encode(russian, "german"))
+        // A byte the file does not know reads as unknown and is not written over.
+        val odd = f.copyOf().also { it[5] = 7 }
+        assertEquals(null, s.decode(odd))
+        assertEquals(null, s.encode(odd, "english"))
     }
 
     @Test fun theNotificationManagerIsReadBackWithItsReadCommand() {
