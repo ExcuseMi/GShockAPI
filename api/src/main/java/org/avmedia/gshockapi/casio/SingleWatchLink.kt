@@ -23,11 +23,46 @@ import org.avmedia.gshockapi.link.NoGatt
  */
 @Deprecated("Single-watch adapter: take a link from WatchLinks and submit jobs to it.")
 object WatchLink {
-    /** Ready from the start: until the connection code reports the link's state, the manager waits for the watch itself. */
-    val link: org.avmedia.gshockapi.link.WatchLink =
+    /**
+     * The first link: the connection gives it to a watch whenever no other watch holds it. Ready from the start: until
+     * the connection code reports the link's state, the manager waits for the watch itself.
+     */
+    val single: org.avmedia.gshockapi.link.WatchLink =
         org.avmedia.gshockapi.link.WatchLink("single", NoGatt, CoroutineScope(SupervisorJob() + Dispatchers.IO), LinkState.READY).also {
             singleWatchHooks(it)
         }
+
+    @Volatile private var focused: org.avmedia.gshockapi.link.WatchLink = single
+
+    /**
+     * The link every single-watch call runs on: the focused watch's ([focus]). With one watch it is always [single];
+     * with several the app says which one its screens show.
+     */
+    val link: org.avmedia.gshockapi.link.WatchLink get() = focused
+
+    /** True while [other] is the focused link (the one the single-watch calls run on). */
+    fun isFocused(other: org.avmedia.gshockapi.link.WatchLink): Boolean = other === focused
+
+    /** Makes [other] the link of the single-watch calls (the watch the app's screens show). */
+    fun focus(other: org.avmedia.gshockapi.link.WatchLink) {
+        focused = other
+    }
+
+    private val delivering = ThreadLocal<org.avmedia.gshockapi.link.WatchLink?>()
+
+    /** Runs [block] (a notification's delivery) as one of [of]'s watch: the dispatcher routes it to that link, whichever is focused. */
+    fun <T> deliveringFor(of: org.avmedia.gshockapi.link.WatchLink, block: () -> T): T {
+        val before = delivering.get()
+        delivering.set(of)
+        try {
+            return block()
+        } finally {
+            delivering.set(before)
+        }
+    }
+
+    /** The link whose notification is being delivered on this thread, else the focused one. */
+    fun receiving(): org.avmedia.gshockapi.link.WatchLink = delivering.get() ?: focused
 
     /**
      * The connection setup and keep-alive of the one link, for the single-watch code that is not per link yet (the

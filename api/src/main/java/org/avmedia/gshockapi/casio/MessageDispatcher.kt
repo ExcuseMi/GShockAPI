@@ -49,7 +49,8 @@ object MessageDispatcher {
         data: String,
         protocol: WatchProtocol? = null,
     ) {
-        val dispatcher = WatchLink.dispatcher
+        // The link of the watch that sent it (another watch may be focused).
+        val dispatcher = WatchLink.receiving().dispatcher
         if (protocol == null) dispatcher.onReceived(data, source = WatchLink.currentSource())
         else dispatcher.onReceived(data, protocol, WatchLink.currentSource())
     }

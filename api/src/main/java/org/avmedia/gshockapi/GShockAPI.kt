@@ -61,7 +61,7 @@ import timber.log.Timber
 class GShockAPI(
     private val context: Context,
     /** The links of the watches this API reaches by key ([watch]). */
-    val links: WatchLinks = WatchLinks(),
+    val links: WatchLinks = Connection.links,
 ) : IGShockAPI {
     /**
      * This function waits for the watch to connect to the phone.
@@ -85,7 +85,9 @@ class GShockAPI(
         Connection.init(context)
         val connectedStatus = WaitForConnectionIO.request(context, deviceId)
         if (connectedStatus == "OK") {
-            init()
+            // Several watches: the one asked for, on its own link (the focused one may be another).
+            val own = deviceId?.takeIf { Connection.concurrent && it.isNotEmpty() }?.let { Connection.linkOf(it) }
+            if (own != null && !org.avmedia.gshockapi.casio.WatchLink.isFocused(own)) initialized(own.api, own.api.initialize(), deviceId) else init()
         }
     }
 
@@ -93,21 +95,25 @@ class GShockAPI(
     override suspend fun init(): Boolean {
         Timber.i(" >>> init called...")
         IO.init()
-        val address = one.info.address.ifEmpty { null }
-        val decision = one.initialize()
+        return initialized(one, one.initialize(), null)
+    }
+
+    /** What follows the initialization of [api]'s watch; [address]: the watch to let go after a silent link (null: the focused one). */
+    private fun initialized(api: WatchApi, decision: InitCheck.Decision, address: String?): Boolean {
+        val of = address ?: api.info.address.ifEmpty { null }
         if (!decision.complete && decision.error == null) {
             // A silent link: release it quietly; the watch advertises again and the next attempt starts.
-            runCatching { disconnect() }
-            ProgressEvents.onNext("ConnectionFailed", null, address)
+            runCatching { if (address != null) disconnect(address) else disconnect() }
+            ProgressEvents.onNext("ConnectionFailed", null, of)
             return false
         }
         if (decision.error != null) {
             Timber.e(decision.error)
-            ProgressEvents.onNext("Error", decision.error, address)
+            ProgressEvents.onNext("Error", decision.error, of)
             return false
         }
-        ProgressEvents.onNext("ButtonPressedInfoReceived", null, address)
-        ProgressEvents.onNext("WatchInitializationCompleted", null, address)
+        ProgressEvents.onNext("ButtonPressedInfoReceived", null, of)
+        ProgressEvents.onNext("WatchInitializationCompleted", null, of)
         Timber.i("Watch initialization complete event emitted")
         return true
     }
@@ -118,9 +124,34 @@ class GShockAPI(
      */
     override fun watch(key: String): WatchApi? {
         links.api(key)?.let { return it }
-        val single = org.avmedia.gshockapi.casio.WatchLink.api
-        return single.takeIf { key.isNotEmpty() && it.info.address.equals(key, ignoreCase = true) }
+        val focused = org.avmedia.gshockapi.casio.WatchLink.api
+        if (key.isNotEmpty() && focused.info.address.equals(key, ignoreCase = true)) return focused
+        // The first link's watch while another one is focused.
+        val single = org.avmedia.gshockapi.casio.WatchLink.single.api
+        return single.takeIf { key.isNotEmpty() && Connection.linkOf(key) === org.avmedia.gshockapi.casio.WatchLink.single }
     }
+
+    /**
+     * Several watches at once: whether a second watch may connect while one is (off: one connection at a time, as
+     * before). The single-watch calls then run on the focused watch ([focus]).
+     */
+    var concurrentWatches: Boolean
+        get() = Connection.concurrent
+        set(value) { Connection.concurrent = value }
+
+    /** Which watches only visit (sync watches): they connect on a link of their own beside the others, never the first one. */
+    var visitingWatches: (String) -> Boolean
+        get() = Connection.visiting
+        set(value) { Connection.visiting = value }
+
+    /** Makes the watch with [address] the one the single-watch calls run on; false when it has no link now. */
+    fun focus(address: String): Boolean = Connection.focus(address)
+
+    /** The watch the single-watch calls run on now, null when its link has no watch. */
+    fun focusedAddress(): String? = Connection.focusedAddress()
+
+    /** The addresses (upper case) of every watch with a connection (connected, or waiting for its watch to come back). */
+    fun connectedWatches(): List<String> = Connection.watches().filter { Connection.isConnected(it) }
 
     /** The single-watch link's calls: what every deprecated per-watch call of this class runs on. */
     private val one: WatchApi get() = org.avmedia.gshockapi.casio.WatchLink.api
@@ -177,6 +208,7 @@ class GShockAPI(
 
     override fun isConnectedTo(address: String): Boolean {
         Connection.init(context)
+        if (Connection.concurrent) return Connection.isConnected(address)
         return Connection.isConnected() && one.info.address.equals(address, ignoreCase = true)
     }
 
@@ -187,7 +219,8 @@ class GShockAPI(
      * payload in the `ProgressEvents.Events.Disconnect` event
      */
     override fun teardownConnection(device: BluetoothDevice) {
-        Connection.teardownConnection()
+        // Several watches: only this watch's connection ends.
+        if (Connection.concurrent) Connection.teardownConnection(device.address) else Connection.teardownConnection()
     }
 
     /**

@@ -21,6 +21,8 @@ import org.avmedia.gshockapi.casio.MessageDispatcher
 import org.avmedia.gshockapi.casio.WatchLink
 import org.avmedia.gshockapi.casio.WatchChannel
 import org.avmedia.gshockapi.link.LinkGatt
+import org.avmedia.gshockapi.link.WatchLinks
+import java.util.concurrent.ConcurrentHashMap
 import org.avmedia.gshockapi.io.ButtonPressedIO
 import timber.log.Timber
 
@@ -40,7 +42,10 @@ object Connection {
 
         override suspend fun subscribe(characteristic: UUID): Boolean = bleManager?.subscribe(characteristic) == true
 
-        override fun serviceFound(handle: GetSetMode): Boolean? = this@Connection.serviceFound(handle)
+        override fun serviceFound(handle: GetSetMode): Boolean? {
+            val m = bleManager ?: return null
+            return if (m.servicesKnown()) m.isServiceSupported(handle) else null
+        }
 
         override fun requestConnectionSpeed(fast: Boolean): Boolean = bleManager?.requestConnectionSpeed(fast) == true
 
@@ -89,17 +94,169 @@ object Connection {
                 bleManager.also { bleManager = null }
             }
         if (manager != null) Timber.i("Releasing BLE manager; next connection will create a fresh manager")
-        WatchLink.release("The link to the watch was closed.")
+        WatchLink.single.jobs.detach("The link to the watch was closed.")
         manager?.release()
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Several watches at once. The first watch takes the first link (WatchLink.single), as with one watch; a watch that
+    // connects while another holds it gets a link of its own from [links], with its own manager. The single-watch calls
+    // run on the focused watch's link ([focus]).
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /**
+     * Whether a second watch may connect while one is connected. Off: one connection at a time, as before (a second
+     * watch's connect finds the first one connected). The app turns it on.
+     */
+    @Volatile var concurrent: Boolean = false
+
+    /** The links of the watches beyond the first, by address (upper case). */
+    val links: WatchLinks = WatchLinks()
+
+    private class Other(val manager: IGShockManager, val link: org.avmedia.gshockapi.link.WatchLink)
+
+    /** The watches beyond the first, by address (upper case). */
+    private val others = ConcurrentHashMap<String, Other>()
+
+    private fun key(address: String) = address.uppercase()
+
+    /** The address of the watch on the first link, null while it holds none. */
+    private fun singleAddress(): String? = bleManager?.deviceAddress()
+
+    /** The manager of [link] (the first link's, or a later watch's); null when no watch holds it. */
+    private fun managerOf(link: org.avmedia.gshockapi.link.WatchLink): IGShockManager? =
+        if (link === WatchLink.single) bleManager else others.values.firstOrNull { it.link === link }?.manager
+
+    /** The focused watch's manager: what the single-watch state calls ask. */
+    private fun focusedManager(): IGShockManager? = managerOf(WatchLink.receiving())
+
+    /** The link of the watch with [address], null when it has none. */
+    fun linkOf(address: String): org.avmedia.gshockapi.link.WatchLink? {
+        if (singleAddress()?.equals(address, ignoreCase = true) == true) return WatchLink.single
+        return others[key(address)]?.link
+    }
+
+    /** The addresses of the watches with a connection (connected, or waiting for their watch to come back). */
+    fun watches(): List<String> = listOfNotNull(singleAddress()?.let(::key)) + others.keys
+
+    /** True while the watch with [address] is connected. */
+    fun isConnected(address: String): Boolean {
+        if (singleAddress()?.equals(address, ignoreCase = true) == true) return bleManager?.connectionState == ConnectionState.CONNECTED
+        return others[key(address)]?.manager?.connectionState == ConnectionState.CONNECTED
+    }
+
+    /** True while the watch with [address] is connecting. */
+    fun isConnecting(address: String): Boolean {
+        if (singleAddress()?.equals(address, ignoreCase = true) == true) return bleManager?.connectionState == ConnectionState.CONNECTING
+        return others[key(address)]?.manager?.connectionState == ConnectionState.CONNECTING
+    }
+
+    /** The address of the focused watch's connection, null when the focused link has none. */
+    fun focusedAddress(): String? = focusedManager()?.deviceAddress()
+
+    /**
+     * Makes the watch with [address] the one the single-watch calls (settings, alarms, the watch info) run on. False
+     * when it has no link now (nothing changes).
+     */
+    fun focus(address: String): Boolean {
+        val link = linkOf(address) ?: return false
+        if (!WatchLink.isFocused(link)) {
+            WatchLink.focus(link)
+            focusedManager()?.let { m -> StandardHeartRate.control = { on -> m.streamHeartRate(on) } }
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Focus: ${link.watchInfo.name.ifBlank { address }} ($address)")
+        }
+        return true
+    }
+
+    /** The gatt of a later watch's link: its own manager's writes and subscriptions. */
+    private fun gattOf(manager: () -> IGShockManager?): LinkGatt = object : LinkGatt {
+        override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = manager()?.writeChecked(channel.handle, frame) ?: false
+
+        override fun notifiable(): List<UUID> = manager()?.notifiable().orEmpty()
+
+        override suspend fun subscribe(characteristic: UUID): Boolean = manager()?.subscribe(characteristic) == true
+
+        override fun serviceFound(handle: GetSetMode): Boolean? {
+            val m = manager() ?: return null
+            return if (m.servicesKnown()) m.isServiceSupported(handle) else null
+        }
+
+        override fun requestConnectionSpeed(fast: Boolean): Boolean = manager()?.requestConnectionSpeed(fast) == true
+
+        override fun connectionIntervalMs(): Double? = manager()?.connectionIntervalMs()
+
+        override fun connectionLatency(): Int? = manager()?.connectionLatency()
+    }
+
+    /** The manager and link of a watch that connects while another holds the first link. */
+    private fun otherFor(address: String): Other =
+        others[key(address)] ?: synchronized(this) {
+            others[key(address)] ?: run {
+                check(::appContext.isInitialized) { "Connection.init(context) must be called first" }
+                var made: IGShockManager? = null
+                val link = links.open(key(address), gattOf { made })
+                val manager = IGShockManager(appContext, { link }, org.avmedia.gshockapi.casio.LinkSubscriptions())
+                    .also { it.setDataCallback(lastDataCallback) }
+                made = manager
+                Timber.i("Created BLE manager for a second watch: $address")
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection opened for $address beside ${singleAddress() ?: "none"}")
+                Other(manager, link).also { others[key(address)] = it }
+            }
+        }
+
+    /** Ends the connection of a watch beyond the first: its jobs end, its link is forgotten. */
+    private fun releaseOther(address: String, why: String) {
+        val other = others.remove(key(address)) ?: return
+        Timber.i("Releasing BLE manager of $address")
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection closed for $address ($why)")
+        links.close(key(address))
+        other.manager.release()
+    }
+
+    /** Names [link]'s watch, as the first link's connection does through [WatchInfo]. */
+    private fun named(link: org.avmedia.gshockapi.link.WatchLink, name: String, address: String) {
+        link.watchInfo.setNameAndModel(name)
+        ProgressEvents.onNext("DeviceName", link.watchInfo.name, address)
+        link.watchInfo.setAddress(address)
+        ProgressEvents.onNext("DeviceAddress", address, address)
+    }
+
+    /**
+     * The watches that only visit (a sync watch: time, health read, waiting writes, then let go): they always take a
+     * link of their own, never the first one, so they never become the watch of the single-watch calls by chance. The
+     * app says which ones they are.
+     */
+    @Volatile var visiting: (String) -> Boolean = { false }
+
+    /** True when a connect to [address] takes a link of its own: another watch holds the first one, or it only visits. */
+    private fun takesOwnLink(address: String): Boolean {
+        if (!concurrent) return false
+        if (others.containsKey(key(address))) return true
+        if (visiting(address)) return true
+        val holder = singleAddress() ?: return false
+        return !holder.equals(address, ignoreCase = true)
     }
 
     private suspend fun connectToDevice(device: BluetoothDevice): ConnectionResult =
         try {
-            ButtonPressedIO.resetConnectionKind()
-            requireBleManager().connect(device) { name, address ->
-                WatchInfo.setNameAndModel(name.trimEnd('\u0000'))
-                WatchInfo.setAddress(address)
-                Timber.i("onConnected() end")
+            if (takesOwnLink(device.address)) {
+                val other = otherFor(device.address)
+                other.link.button.resetConnectionKind()
+                other.manager.connect(device) { name, address ->
+                    named(other.link, name.trimEnd('\u0000'), address)
+                    Timber.i("onConnected() end: $address")
+                }
+            } else {
+                ButtonPressedIO.resetConnectionKind()
+                requireBleManager().connect(device) { name, address ->
+                    if (WatchLink.isFocused(WatchLink.single)) {
+                        WatchInfo.setNameAndModel(name.trimEnd('\u0000'))
+                        WatchInfo.setAddress(address)
+                    } else {
+                        named(WatchLink.single, name.trimEnd('\u0000'), address)
+                    }
+                    Timber.i("onConnected() end")
+                }
             }
             ConnectionResult.Success
         } catch (e: Exception) {
@@ -115,6 +272,10 @@ object Connection {
      * connected a watch yet counts as this one's.
      */
     fun disconnect(address: String) {
+        if (others.containsKey(key(address))) {
+            releaseOther(address, "disconnect")
+            return
+        }
         val of = bleManager?.deviceAddress()
         if (of != null && !of.equals(address, ignoreCase = true)) {
             Timber.i("Not disconnecting $address: the connection is $of")
@@ -125,11 +286,12 @@ object Connection {
 
     fun close() {
         releaseBleManager()
+        others.keys.toList().forEach { releaseOther(it, "close") }
     }
 
     private fun getConnectionState(): ConnectionState =
         runCatching {
-            bleManager?.connectionState ?: ConnectionState.DISCONNECTED
+            focusedManager()?.connectionState ?: ConnectionState.DISCONNECTED
         }.onFailure { error ->
             Timber.e("Connection not initialized. Call Connection.init() before calling this function. ${error.message}")
         }.getOrDefault(ConnectionState.DISCONNECTED)
@@ -169,6 +331,9 @@ object Connection {
         releaseBleManager()
     }
 
+    /** Ends the connection of [address] (a later watch's own, else the first link's, as [teardownConnection]). */
+    fun teardownConnection(address: String) = disconnect(address)
+
     fun validateAddress(address: String?): Boolean = address != null && BluetoothAdapter.checkBluetoothAddress(address)
 
     @SuppressLint("NewApi")
@@ -182,6 +347,7 @@ object Connection {
     fun setDataCallback(dataCallback: IDataReceived) {
         lastDataCallback = dataCallback
         requireBleManager().setDataCallback(dataCallback)
+        others.values.forEach { it.manager.setDataCallback(dataCallback) }
     }
 
     /** Puts the request or write in the one queue (the command table decides what goes on the air). */
@@ -204,7 +370,7 @@ object Connection {
         data: ByteArray,
     ): Boolean = WatchLink.writeChecked(handle, data)
 
-    fun isServiceSupported(handle: GetSetMode): Boolean = bleManager?.isServiceSupported(handle) == true
+    fun isServiceSupported(handle: GetSetMode): Boolean = focusedManager()?.isServiceSupported(handle) == true
 
     /**
      * Whether this link lists the characteristic for [handle]: null while it is not known (no link yet, or between a drop
@@ -212,7 +378,7 @@ object Connection {
      * "this watch has none".
      */
     fun serviceFound(handle: GetSetMode): Boolean? {
-        val m = bleManager ?: return null
+        val m = focusedManager() ?: return null
         return if (m.servicesKnown()) m.isServiceSupported(handle) else null
     }
 
@@ -255,6 +421,11 @@ object Connection {
 
     fun breakWait() {
         releaseBleManager()
+    }
+
+    /** A wait for [address] ran out: that watch's attempt ends (a later watch's own, else the first link's). */
+    fun breakWait(address: String) {
+        if (others.containsKey(key(address))) releaseOther(address, "no connection in time") else releaseBleManager()
     }
 
     fun scan(
