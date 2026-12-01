@@ -45,7 +45,7 @@ class GmwDriverTest {
     // ---- Profile and wiring ----
 
     @Test fun theProfileIsTheModelTablesAndTheTasks() {
-        assertEquals(listOf("GMW-B5000", "MRG-B5000", "GCW-B5000", "GW-B5600", "GW-B5600#"), file.models.map { it.name })
+        assertEquals(GmwMoreModelsDriverTest.NAMES.map { DataFile.modelName(it) }, file.models.map { it.name })
         assertFalse(file.keepsConnection)
         for (name in models) {
             val i = WatchInfo.infoFor(name)
