@@ -48,6 +48,9 @@ class LinkConnection(private val link: WatchLink) : WatchConnection {
     /** The button of this connection, as its enum name. */
     fun button(): String = link.button.get().name
 
+    /** The raw kind of this connection (the 0x10 answer), null while it is not known. */
+    fun connectionKind(): Int? = link.button.getConnectionKind()
+
     override suspend fun readFrame(code: Int): ByteArray? = link.rawSettings.readFrame(code)
 
     override suspend fun modify(

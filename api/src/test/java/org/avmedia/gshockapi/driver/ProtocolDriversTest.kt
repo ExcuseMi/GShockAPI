@@ -6,9 +6,7 @@ import kotlinx.coroutines.test.runTest
 import org.avmedia.gshockapi.WatchInfo
 import org.avmedia.gshockapi.io.SettingWriteResult
 import org.avmedia.gshockapi.link.LinkState
-import org.avmedia.gshockapi.protocols.AnalogueProtocol
 import org.avmedia.gshockapi.protocols.MipProtocol
-import org.avmedia.gshockapi.protocols.OceanusProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,35 +29,41 @@ class ProtocolDriversTest {
     private val names = listOf(
         "CASIO GW-B5600", "CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GA-B2100", "CASIO ECB-30", "CASIO ABL-100WE",
         "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100", "CASIO OCW-S400", "CASIO OCW-S7000",
-        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000", "CASIO GMW-BZ5000",
+        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000", "CASIO GMW-BZ5000", "CASIO GW-B5600#",
     )
 
-    /** The GMW-B5000 family has its data file and code driver ([GmwDriver]); the GMW-BZ5000 through its model file. */
-    private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GMW-BZ5000")
+    /** The GMW-B5000 family has its data file and code driver ([GmwDriver]), the GW-B5600 too; the GMW-BZ5000 through its model file. */
+    private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GW-B5600", "CASIO GW-B5600#", "CASIO GMW-BZ5000")
+
+    /** The AnalogueProtocol models have their data file and code driver ([MtgDriver]): no ProtocolDriver for them any more. */
+    private val MTG = setOf("CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100")
+
+    /** The OceanusProtocol models have their data file and code driver ([OcwDriver]): no ProtocolDriver for them any more. */
+    private val OCW = setOf("CASIO OCW-S400", "CASIO OCW-S7000")
 
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
-            val expected = if (name in GMW) "gmw" else when (protocol) {
-                OceanusProtocol -> "oceanus"
+            val expected = if (name in GMW) "gmw" else if (name in MTG) "mtg" else if (name in OCW) "ocw" else when (protocol) {
                 MipProtocol -> "mip" // mip.json through GmwDriver, no longer a protocol driver
-                AnalogueProtocol -> "analogue"
                 org.avmedia.gshockapi.protocols.H5600Protocol -> "h5600"
                 else -> "standard"
             }
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
+        // Only the Standard family has no data file yet; MIP, AnalogueProtocol and OceanusProtocol have theirs.
+        assertEquals(listOf("standard"), ProtocolDriver.BUILT_IN.map { it.id })
         // At least one model of each family is in the list.
-        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        assertEquals(setOf("ocw", "mip", "mtg", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
         // MipProtocol's models have their data file: no protocol driver serves them.
         assertTrue(Drivers.driverFor("CASIO GW-BX5600") is GmwDriver)
         assertTrue(ProtocolDriver.BUILT_IN.none { it.matches("CASIO GW-BX5600") || it.id == "mip" })
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.
-        assertTrue(Drivers.driverFor("CASIO GW-B5600") !is DataDriver)
-        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GW-B5600"))
-        assertNull(Drivers.alarmCount("CASIO GW-B5600"))
+        assertTrue(Drivers.driverFor("CASIO GA-B2100") !is DataDriver)
+        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GA-B2100"))
+        assertNull(Drivers.alarmCount("CASIO GA-B2100"))
     }
 
     @Test fun theCapabilitiesAreTheModelTablesAnswers() {
@@ -78,7 +82,7 @@ class ProtocolDriversTest {
     }
 
     @Test fun everyKeyIsRefusedWithoutTheLinkAndNothingIsSent() = runTest {
-        val watch = NoLink("CASIO GW-B5600")
+        val watch = NoLink("CASIO GA-B2100")
         val bound = Drivers.bind(watch)
         for (r in listOf(bound.get(Keys.ALARMS), bound.set(Keys.ALARMS, listOf(AlarmSlot(7, 0, true))), bound.set(Keys.TIME, TimeSync("Europe/Brussels")),
             bound.get(Keys.BATTERY), bound.get(Keys.HOME_TIME), bound.get(Keys.worldCity(1)), bound.get(Keys.BUTTON))) {

@@ -3,14 +3,16 @@
   "kind": "watch-driver",
   "id": "gmw",
   "family": "gmw",
-  "title": "GMW-B5000 family (GMW-B5000, MRG-B5000, GCW-B5000)",
+  "title": "GMW-B5000 family (GMW-B5000, MRG-B5000, GCW-B5000, GW-B5600)",
   "code_driver": "org.avmedia.gshockapi.driver.GmwDriver",
   "about": "Every layout here is the one of the library's code for these models today (StandardProtocol, SettingsIO, TimeAdjustmentIO, AlarmsIO, WatchConditionIO, EventsIO), nothing more. Frame positions count the command code as byte 0. Every setting is written by read, change only its own bits, write, read back; on a frame the old code wrote itself the bytes are the same, bits the old code did not know stay as the watch has them instead of being cleared.",
   "keeps_connection": false,
   "models": [
     { "name": "GMW-B5000", "note": "WatchInfo model GMW." },
     { "name": "MRG-B5000", "note": "WatchInfo maps this name to model GW, whose values are those of the MRG_B5000 entry." },
-    { "name": "GCW-B5000", "note": "WatchInfo model GCW_B5000." }
+    { "name": "GCW-B5000", "note": "WatchInfo model GCW_B5000." },
+    { "name": "GW-B5600", "note": "WatchInfo maps this name to model GW, as MRG-B5000: the same values and StandardProtocol." },
+    { "name": "GW-B5600#", "note": "WatchInfo maps this name to model GCW_B5000, as GCW-B5000." }
   ],
   "facts": {
     "alarm_count": 5,
