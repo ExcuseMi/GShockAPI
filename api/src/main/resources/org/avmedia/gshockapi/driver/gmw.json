@@ -3,7 +3,7 @@
   "kind": "watch-driver",
   "id": "gmw",
   "family": "gmw",
-  "title": "GMW-B5000 family (GMW-B5000, MRG-B5000, GCW-B5000, GW-B5600)",
+  "title": "GMW-B5000 family (GMW-B5000, MRG-B5000, GCW-B5000, GW-B5600 and the other GW, GCW_B5000 and DW_B5600 names of the model table)",
   "code_driver": "org.avmedia.gshockapi.driver.GmwDriver",
   "about": "Every layout here is the one of the library's code for these models today (StandardProtocol, SettingsIO, TimeAdjustmentIO, AlarmsIO, WatchConditionIO, EventsIO), nothing more. Frame positions count the command code as byte 0. Every setting is written by read, change only its own bits, write, read back; on a frame the old code wrote itself the bytes are the same, bits the old code did not know stay as the watch has them instead of being cleared.",
   "keeps_connection": false,
@@ -12,7 +12,17 @@
     { "name": "MRG-B5000", "note": "WatchInfo maps this name to model GW, whose values are those of the MRG_B5000 entry." },
     { "name": "GCW-B5000", "note": "WatchInfo model GCW_B5000." },
     { "name": "GW-B5600", "note": "WatchInfo maps this name to model GW, as MRG-B5000: the same values and StandardProtocol." },
-    { "name": "GW-B5600#", "note": "WatchInfo maps this name to model GCW_B5000, as GCW-B5000." }
+    { "name": "GW-B5600#", "note": "WatchInfo maps this name to model GCW_B5000, as GCW-B5000." },
+    { "name": "GW-B5000", "note": "WatchInfo model GW, as GW-B5600." },
+    { "name": "GWR-B1000", "note": "WatchInfo model GW, as GW-B5600." },
+    { "name": "GWG-B1000", "note": "WatchInfo model GW, as GW-B5600." },
+    { "name": "GWR-B3000", "note": "WatchInfo model GW, as GW-B5600." },
+    { "name": "GMW-B5000#", "note": "WatchInfo model GCW_B5000, as GCW-B5000." },
+    { "name": "MRG-B5000#", "note": "WatchInfo model GCW_B5000, as GCW-B5000." },
+    { "name": "TRN-50", "note": "WatchInfo model GCW_B5000, as GCW-B5000." },
+    { "name": "PRJ-BW002", "note": "WatchInfo model GCW_B5000, as GCW-B5000." },
+    { "name": "DW-B5600", "capabilities_remove": ["light.auto_light"],
+      "note": "WatchInfo model DW_B5600: the GMW-B5000 values without auto light (the old code neither reads nor sets 0x13 byte 1 bit 0x04 for it; here that bit stays as the watch has it)." }
   ],
   "facts": {
     "alarm_count": 5,

@@ -82,7 +82,7 @@ class ProtocolDriver(override val id: String, private val protocol: WatchProtoco
     }
 
     companion object {
-        /** The library's protocol families that have no data file yet (the H5600, GMW, MIP, MTG and OCW families have theirs). */
+        /** The library's protocol drivers for the models with no data file yet: only StandardProtocol's GENERIC names (the H5600, GMW, GMW-BZ5000, MIP, MTG, OCW, Standard, ECB and ABL files cover the rest). */
         val BUILT_IN: List<ProtocolDriver> by lazy {
             listOf(
                 ProtocolDriver("standard", StandardProtocol),

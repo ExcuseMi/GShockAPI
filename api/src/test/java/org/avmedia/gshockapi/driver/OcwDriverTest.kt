@@ -143,7 +143,7 @@ class OcwDriverTest {
         for (n in listOf("CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100")) assertEquals(n, "mtg", Drivers.driverFor(n)?.id)
         assertTrue(Drivers.driverFor("CASIO DW-H5600") is H5600Driver)
         assertEquals("gmw", Drivers.driverFor("CASIO GMW-BZ5000")?.id)
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") is ProtocolDriver)
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") is ProtocolDriver)
         // Other Oceanus names of the table are GENERIC models on StandardProtocol, not this file.
         for (n in listOf("CASIO OCW-S5000", "CASIO OCW-T200", "CASIO OCW-S400X")) assertFalse(n, Drivers.driverFor(n) is OcwDriver)
     }

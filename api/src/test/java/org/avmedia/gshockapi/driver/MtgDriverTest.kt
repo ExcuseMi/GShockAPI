@@ -337,7 +337,7 @@ class MtgDriverTest {
         assertTrue(Drivers.driverFor("CASIO GBX-H5600") is H5600Driver)
         assertEquals("mip", Drivers.driverFor("CASIO GW-BX5600")?.id)
         assertEquals("gmw", Drivers.driverFor("CASIO GMW-BZ5000")?.id)
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") is ProtocolDriver)
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") is ProtocolDriver)
         assertTrue(Drivers.driverFor("CASIO OCW-S400") !is MtgDriver)
         for (n in listOf("CASIO MTG-B1000X", "CASIO MTG-B", "CASIO MTG-B2000")) assertTrue(n, Drivers.driverFor(n) !is MtgDriver)
     }

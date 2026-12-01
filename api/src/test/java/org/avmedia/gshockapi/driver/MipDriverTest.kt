@@ -99,7 +99,7 @@ class MipDriverTest {
     @Test fun theDriverIsChosenByModelAndOthersKeepTheirs() {
         assertTrue(Drivers.driverFor(name) is GmwDriver)
         val others = mapOf(
-            "CASIO GW-B5600" to "gmw", "CASIO GA-B2100" to "standard", "CASIO ECB-30" to "standard",
+            "CASIO GW-B5600" to "gmw", "CASIO GA-B2100" to "standard", "CASIO ECB-30" to "ecb",
             "CASIO GMW-B5000" to "gmw", "CASIO MRG-B5000" to "gmw", "CASIO GCW-B5000" to "gmw", "CASIO GMW-BZ5000" to "gmw",
             "CASIO MTG-B1000" to "mtg", "CASIO MTG-B3000" to "mtg", "CASIO OCW-S400" to "ocw",
             "CASIO DW-H5600" to "h5600", "CASIO GBX-H5600" to "h5600",

@@ -413,16 +413,16 @@ class H5600SettingsTest {
             assertEquals(name, info.alarmCount, Drivers.alarmCount(name))
             assertTrue(name, has(Keys.LIFELOG) && has(Keys.LIFELOG_PEEK))
         }
-        assertNull(Drivers.alarmCount("CASIO GA-B2100"))
+        assertNull(Drivers.alarmCount("CASIO GSR-H1000"))
     }
 
     @Test fun theLibraryFindsItsOwnFile() {
         assertTrue(Drivers.driverFor("CASIO GBX-H5600") is H5600Driver)
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") is ProtocolDriver) // its protocol family, no data file
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") is ProtocolDriver) // GENERIC: its protocol family, no data file
         assertNull(Drivers.driverFor(""))
         assertEquals(4, Drivers.faceCount("CASIO GBX-H5600"))
         assertEquals(3, Drivers.faceCount("CASIO DW-H5600"))
         assertTrue("face.tide" in Drivers.capabilities("CASIO GBX-H5600") && "face.tide" !in Drivers.capabilities("CASIO GM-H5600"))
-        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GA-B2100"))
+        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GSR-H1000"))
     }
 }

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 import timber.log.Timber
 
 /**
- * The library's drivers: the built-in family files (the H5600, GMW-B5000, GMW-BZ5000, MIP, MTG and OCW files in the library's resources) with their code
+ * The library's drivers: the built-in family files (the H5600, GMW-B5000, GMW-BZ5000, MIP, MTG, OCW, Standard, ECB and ABL files in the library's resources) with their code
  * drivers, the other protocol families of the model table ([ProtocolDriver.BUILT_IN]), the files found on the classpath ([ModelFiles.INDEX]) or registered by the app ([files]), then the drivers
  * other libraries ship ([DriverRegistry.serviceDrivers]). A built-in one wins. Asking is cheap: a driver is made once per
  * model name and made again only after a file is registered.
@@ -36,17 +36,29 @@ object Drivers {
     /** The library's OceanusProtocol family file (OCW-S400, OCW-S7000). */
     const val OCW_FILE = "org/avmedia/gshockapi/driver/ocw.json"
 
+    /** The library's Standard family files (the other StandardProtocol models; [StandardDriver]). */
+    const val STANDARD_FILE = "org/avmedia/gshockapi/driver/standard.json"
+
+    /** The library's ECB file (family "standard"). */
+    const val ECB_FILE = "org/avmedia/gshockapi/driver/ecb.json"
+
+    /** The library's ABL-100WE, F-B100W and BSA-B100 file (family "standard"). */
+    const val ABL_FILE = "org/avmedia/gshockapi/driver/abl.json"
+
     /** The library's H5600 family file, parsed and checked. */
     val h5600File: DataFile by lazy { DataFile.load(resource(H5600_FILE)).getOrThrow() }
 
     val files: ModelFiles by lazy {
-        ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily(), MipFamily(), MtgFamily(), OcwFamily()))).also { f ->
+        ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily(), MipFamily(), MtgFamily(), OcwFamily(), StandardFamily()))).also { f ->
             f.register(resource(H5600_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(GMW_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(GMW_BZ5000_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(MIP_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(MTG_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(OCW_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(STANDARD_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(ECB_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(ABL_FILE), fromLibrary = true).getOrThrow()
             runCatching { Drivers::class.java.classLoader?.let { f.registerClasspath(it) } }
         }
     }

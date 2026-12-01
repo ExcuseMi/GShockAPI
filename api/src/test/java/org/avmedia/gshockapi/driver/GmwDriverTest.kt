@@ -45,7 +45,7 @@ class GmwDriverTest {
     // ---- Profile and wiring ----
 
     @Test fun theProfileIsTheModelTablesAndTheTasks() {
-        assertEquals(listOf("GMW-B5000", "MRG-B5000", "GCW-B5000", "GW-B5600", "GW-B5600#"), file.models.map { it.name })
+        assertEquals(GmwMoreModelsDriverTest.NAMES.map { DataFile.modelName(it) }, file.models.map { it.name })
         assertFalse(file.keepsConnection)
         for (name in models) {
             val i = WatchInfo.infoFor(name)
@@ -88,7 +88,8 @@ class GmwDriverTest {
 
     @Test fun theDriverIsChosenByModelAndOthersKeepTheirPath() {
         for (name in models) assertEquals(name, "gmw", Drivers.driverFor(name)?.id)
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") is ProtocolDriver)
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") is ProtocolDriver)
+        assertEquals("gmw", Drivers.driverFor("CASIO GMW-BZ5000")?.id)
         assertTrue(Drivers.driverFor("CASIO DW-H5600") is H5600Driver)
         assertNull(Drivers.driverFor("CASIO GMW-B5000X"))
     }
