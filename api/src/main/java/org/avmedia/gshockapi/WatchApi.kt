@@ -37,9 +37,8 @@ import java.time.ZoneId
  * watch's. Reached by the watch's key: `links.api(key)`, `links[key]?.api` or `GShockAPI.watch(key)`; made only by
  * its link.
  *
- * Only H5600-family watches are multi-link for now: the steps that only a single-watch adapter has (the GW-B5600 and
- * MTG-B1000 time code, the Oceanus script, the exercise profile, run actions) run on the single-watch link alone and
- * throw [UnsupportedOperationException] on any other link.
+ * Every model runs on its own link: the GW-B5600 and MTG-B1000 time code, the Oceanus script and the exercise profile
+ * included.
  */
 @RequiresApi(Build.VERSION_CODES.O)
 class WatchApi internal constructor(private val link: WatchLink) {
@@ -48,6 +47,12 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** What this watch is (name, model, address, its model's features). */
     val info: LinkWatchInfo get() = link.watchInfo
+
+    /** This watch's standard heart rate: its presence, its stream and its own measurements. */
+    val heartRate: org.avmedia.gshockapi.ble.StandardHeartRate.Watch get() = link.heartRate
+
+    /** This watch's transfer end and last disconnect. */
+    val disconnects: org.avmedia.gshockapi.ble.DisconnectReason.Watch get() = link.disconnects
 
     private val protocol: WatchProtocol get() = link.watchInfo.info.protocol
 
@@ -244,7 +249,10 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** This watch bound to its driver: reads and writes are jobs on this watch's link, writes the checked read-modify-write. */
     val driver: org.avmedia.gshockapi.driver.BoundWatch
-        get() = org.avmedia.gshockapi.driver.Drivers.bind(org.avmedia.gshockapi.driver.LinkConnection(link))
+        get() = link.driver
+
+    /** The events of this watch's driver (its connection changes, buttons, data it sends): this watch's only. */
+    val events: kotlinx.coroutines.flow.Flow<org.avmedia.gshockapi.driver.WatchEvent> get() = link.events
 
     /** True when this watch's driver has [key] (`Keys.AUTO_LIGHT`, ...). */
     fun has(key: org.avmedia.gshockapi.driver.Key<*>): Boolean = driver.has(key)
@@ -328,9 +336,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** An outbound action (`{action: "GET_ALARMS"}`) carried out on this watch. */
     fun sendMessage(message: String) {
-        // The single-watch link also carries the actions that are not per link yet (the exercise profile).
-        if (org.avmedia.gshockapi.casio.WatchLink.isTheOne(link)) org.avmedia.gshockapi.casio.MessageDispatcher.sendToWatch(message)
-        else link.dispatcher.sendToWatch(message)
+        link.dispatcher.sendToWatch(message)
     }
 
     fun resetHand() = sendMessage("{action: \"RESET_HAND\", value: \"\"}")

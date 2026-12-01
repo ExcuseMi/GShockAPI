@@ -124,9 +124,6 @@ private class GShockManagerImpl(
     private val link: () -> org.avmedia.gshockapi.link.WatchLink,
     private val subscriptions: org.avmedia.gshockapi.casio.LinkSubscriptions,
 ) : BleManager(context), GShock {
-    /** True while this manager's link is the one the single-watch calls use (the focused watch). */
-    private fun focused(): Boolean = link() === org.avmedia.gshockapi.casio.WatchLink.link
-
     private var readCharacteristicHolder: BluetoothGattCharacteristic? = null
     private var writeCharacteristicHolder: BluetoothGattCharacteristic? = null
     private var writeCharacteristicHolderNotifications: BluetoothGattCharacteristic? = null
@@ -155,8 +152,8 @@ private class GShockManagerImpl(
 
     init {
         connectionObserver = ConnectionEventHandler()
-        // A second watch's manager does not take the stream over: the connection hands it to the focused watch's.
-        if (focused()) StandardHeartRate.control = { on -> streamHeartRate(on) }
+        // This watch's heart rate stream is turned on and off by its own manager.
+        link().heartRate.control = { on -> streamHeartRate(on) }
         // Every change of the connection parameters, whoever asked (the phone or the watch): one log line per change
         // (the latency alone too: it sets how long the next change takes).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -194,7 +191,7 @@ private class GShockManagerImpl(
      */
     override fun log(priority: Int, message: String) {
         val status = DisconnectReason.statusOfDisconnect(message) ?: return
-        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(DisconnectReason.onDisconnect(status, System.currentTimeMillis(), intervalMs, latencyEvents, timeoutUnits))
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(link().disconnects.onDisconnect(status, System.currentTimeMillis(), intervalMs, latencyEvents, timeoutUnits))
     }
 
     override fun connectionIntervalMs(): Double? = intervalMs
@@ -236,7 +233,7 @@ private class GShockManagerImpl(
             val table = gatt.services.map { s ->
                 StandardHeartRate.Service(s.uuid, s.characteristics.map { c -> c.uuid to propsToString(c.properties).split(" | ").filter { it.isNotEmpty() } })
             }
-            if (focused()) StandardHeartRate.onDiscovery(table)
+            link().heartRate.onDiscovery(table)
             org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Watch, "GATT: " + StandardHeartRate.tableLine(table))
         }
 
@@ -256,7 +253,7 @@ private class GShockManagerImpl(
                     setNotificationCallback(char).with { _, data ->
                         // The standard heart rate measurement is not the watch protocol: it goes to its own sink only.
                         if (char.uuid == StandardHeartRate.MEASUREMENT) {
-                            data.value?.let { StandardHeartRate.onMeasurement(it, System.currentTimeMillis()) }
+                            data.value?.let { link().heartRate.onMeasurement(it, System.currentTimeMillis()) }
                             return@with
                         }
                         val hexData =
@@ -267,8 +264,13 @@ private class GShockManagerImpl(
                         val l = link()
                         subscriptions.logNotification(char.uuid, hexData, l.connection.keepAlive.clock())
                         l.onNotification(char.uuid, org.avmedia.gshockapi.casio.WatchLink.parseHex(hexData))
-                        org.avmedia.gshockapi.casio.WatchLink.deliveringFor(l) {
-                            org.avmedia.gshockapi.casio.WatchLink.withSource(char.uuid) { dataReceivedCallback?.dataReceived(hexData) }
+                        if (l.tracked) {
+                            // A watch of the registry: straight to its own link's dispatcher, never through the single-watch one.
+                            hexData?.let { l.dispatcher.onReceived(it, source = char.uuid) }
+                        } else {
+                            org.avmedia.gshockapi.casio.WatchLink.deliveringFor(l) {
+                                org.avmedia.gshockapi.casio.WatchLink.withSource(char.uuid) { dataReceivedCallback?.dataReceived(hexData) }
+                            }
                         }
                     }
                 }
@@ -279,7 +281,7 @@ private class GShockManagerImpl(
     private val notifiableChars = java.util.concurrent.ConcurrentHashMap<UUID, BluetoothGattCharacteristic>()
 
     // The standard heart rate measurement only while a stream is wanted (it costs battery on both sides).
-    override fun notifiable(): List<UUID> = StandardHeartRate.subscribable(notifiableChars.keys.toList())
+    override fun notifiable(): List<UUID> = link().heartRate.subscribable(notifiableChars.keys.toList())
 
     /** Turns the standard heart rate measurement on or off on this connection; false when the watch has none or it failed. */
     override suspend fun streamHeartRate(on: Boolean): Boolean {

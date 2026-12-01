@@ -4,7 +4,6 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asContextElement
 import org.avmedia.gshockapi.ble.GetSetMode
 import kotlinx.coroutines.Deferred
 import org.avmedia.gshockapi.link.JobOutcome
@@ -31,35 +30,19 @@ object WatchLink {
     val single: org.avmedia.gshockapi.link.WatchLink =
         org.avmedia.gshockapi.link.WatchLink("single", NoGatt, CoroutineScope(SupervisorJob() + Dispatchers.IO), LinkState.READY).also {
             singleWatchHooks(it)
+            // No registry tracks it: the drivers never run on the single-watch link.
+            it.tracked = false
         }
 
-    @Volatile private var focused: org.avmedia.gshockapi.link.WatchLink = single
-
     /**
-     * The link every single-watch call runs on: the focused watch's ([focus]). With one watch it is always [single];
-     * with several the app says which one its screens show.
+     * The link every single-watch call runs on: always [single], the one watch of the single-watch API. The watches of
+     * the registry ([org.avmedia.gshockapi.link.WatchLinks]) are never reached from here.
      */
-    val link: org.avmedia.gshockapi.link.WatchLink get() = acting.get() ?: focused
-
-    private val acting = ThreadLocal<org.avmedia.gshockapi.link.WatchLink?>()
-
-    /**
-     * A coroutine context in which the single-watch calls run on [of] instead of the focused link: the work of one
-     * watch (a sync watch's visit, a feature of a watch that is not focused) uses the single-watch calls as they are.
-     */
-    fun actingOn(of: org.avmedia.gshockapi.link.WatchLink): kotlin.coroutines.CoroutineContext = acting.asContextElement(of)
-
-    /** True while [other] is the focused link (the one the single-watch calls run on). */
-    fun isFocused(other: org.avmedia.gshockapi.link.WatchLink): Boolean = other === focused
-
-    /** Makes [other] the link of the single-watch calls (the watch the app's screens show). */
-    fun focus(other: org.avmedia.gshockapi.link.WatchLink) {
-        focused = other
-    }
+    val link: org.avmedia.gshockapi.link.WatchLink get() = single
 
     private val delivering = ThreadLocal<org.avmedia.gshockapi.link.WatchLink?>()
 
-    /** Runs [block] (a notification's delivery) as one of [of]'s watch: the dispatcher routes it to that link, whichever is focused. */
+    /** Runs [block] (a notification's delivery) as one of [of]'s watch: the dispatcher routes it to that link. */
     fun <T> deliveringFor(of: org.avmedia.gshockapi.link.WatchLink, block: () -> T): T {
         val before = delivering.get()
         delivering.set(of)
@@ -70,8 +53,8 @@ object WatchLink {
         }
     }
 
-    /** The link whose notification is being delivered on this thread, else the focused one. */
-    fun receiving(): org.avmedia.gshockapi.link.WatchLink = delivering.get() ?: acting.get() ?: focused
+    /** The link whose notification is being delivered on this thread, else [single]. */
+    fun receiving(): org.avmedia.gshockapi.link.WatchLink = delivering.get() ?: single
 
     /**
      * The connection setup and keep-alive of the one link, for the single-watch code that is not per link yet (the
@@ -104,9 +87,6 @@ object WatchLink {
 
     /** The public calls on the one link, for the deprecated single-watch [org.avmedia.gshockapi.GShockAPI] calls. */
     val api: org.avmedia.gshockapi.WatchApi get() = link.api
-
-    /** The one link as a driver's connection, for [org.avmedia.gshockapi.driver.Drivers.bindCurrent]. */
-    val driverConnection: org.avmedia.gshockapi.driver.LinkConnection get() = org.avmedia.gshockapi.driver.LinkConnection(link)
 
     /** True for the one link: the steps that only a single-watch adapter has run on it alone. */
     fun isTheOne(other: org.avmedia.gshockapi.link.WatchLink): Boolean = other === link
