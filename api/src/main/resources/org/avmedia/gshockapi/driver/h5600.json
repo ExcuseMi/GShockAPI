@@ -18,7 +18,7 @@
   ],
   "facts": {
     "alarm_count": 4,
-    "always_connected": true,
+    "always_connected": true, "keeps_connection": true,
     "battery": {
       "code": "0x28",
       "byte": 1,

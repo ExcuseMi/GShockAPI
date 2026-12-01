@@ -55,4 +55,15 @@ class FocusedLinkTest {
         MessageDispatcher.onReceived(kind1, H5600Protocol)
         assertEquals(1, b.button.getConnectionKind())
     }
+
+    @Test fun aWatchsWorkRunsOnItsOwnLinkInsideItsContext(): Unit = runBlocking {
+        val a = readyLink(links, "A", FakeGatt())
+        kotlinx.coroutines.withContext(SingleWatchLink.actingOn(a)) {
+            assertSame(a, SingleWatchLink.link)
+            kotlinx.coroutines.delay(5) // across a suspension too
+            assertSame(a.api, SingleWatchLink.api)
+            assertSame(a, SingleWatchLink.receiving())
+        }
+        assertSame("outside it the focused link again", SingleWatchLink.single, SingleWatchLink.link)
+    }
 }

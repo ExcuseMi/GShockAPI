@@ -119,7 +119,8 @@ class WatchLink internal constructor(
         connection.setup.onReset = { button.forgetAnswer() }
         // The end of the setup writes this watch's own time and DST values.
         connection.setup.timeWriter = {
-            scope.launch {
+            // As this link's own work: a model whose time code is not per link yet runs it on this link.
+            scope.launch(org.avmedia.gshockapi.casio.WatchLink.actingOn(this)) {
                 // One more try when a read or the write did not get through and the watch is still there.
                 for (attempt in 1..TIME_WRITE_TRIES) {
                     val failed = runCatching { time.set() }.exceptionOrNull() ?: break
@@ -227,10 +228,15 @@ class WatchLinks(private val scope: CoroutineScope = CoroutineScope(SupervisorJo
 
     /** The link for [key], created with [gatt] the first time; a later call gives the same link its new GATT. */
     fun open(key: String, gatt: LinkGatt): WatchLink {
-        val link = links.computeIfAbsent(key) { WatchLink(it, gatt, scope) }
+        var made = false
+        val link = links.computeIfAbsent(key) { made = true; WatchLink(it, gatt, scope) }
+        if (made) runCatching { onOpen?.invoke(link) }
         link.gatt = gatt
         return link
     }
+
+    /** Told of each link made (the app gives it its workout store, keyed by the link's watch). */
+    @Volatile var onOpen: ((WatchLink) -> Unit)? = null
 
     operator fun get(key: String): WatchLink? = links[key]
 

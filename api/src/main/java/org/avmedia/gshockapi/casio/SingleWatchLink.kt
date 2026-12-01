@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asContextElement
 import org.avmedia.gshockapi.ble.GetSetMode
 import kotlinx.coroutines.Deferred
 import org.avmedia.gshockapi.link.JobOutcome
@@ -38,7 +39,15 @@ object WatchLink {
      * The link every single-watch call runs on: the focused watch's ([focus]). With one watch it is always [single];
      * with several the app says which one its screens show.
      */
-    val link: org.avmedia.gshockapi.link.WatchLink get() = focused
+    val link: org.avmedia.gshockapi.link.WatchLink get() = acting.get() ?: focused
+
+    private val acting = ThreadLocal<org.avmedia.gshockapi.link.WatchLink?>()
+
+    /**
+     * A coroutine context in which the single-watch calls run on [of] instead of the focused link: the work of one
+     * watch (a sync watch's visit, a feature of a watch that is not focused) uses the single-watch calls as they are.
+     */
+    fun actingOn(of: org.avmedia.gshockapi.link.WatchLink): kotlin.coroutines.CoroutineContext = acting.asContextElement(of)
 
     /** True while [other] is the focused link (the one the single-watch calls run on). */
     fun isFocused(other: org.avmedia.gshockapi.link.WatchLink): Boolean = other === focused
@@ -62,7 +71,7 @@ object WatchLink {
     }
 
     /** The link whose notification is being delivered on this thread, else the focused one. */
-    fun receiving(): org.avmedia.gshockapi.link.WatchLink = delivering.get() ?: focused
+    fun receiving(): org.avmedia.gshockapi.link.WatchLink = delivering.get() ?: acting.get() ?: focused
 
     /**
      * The connection setup and keep-alive of the one link, for the single-watch code that is not per link yet (the

@@ -144,6 +144,13 @@ class GShockAPI(
         get() = Connection.visiting
         set(value) { Connection.visiting = value }
 
+    /**
+     * A coroutine context in which the single-watch calls run on the watch of [key] (its address) instead of the
+     * focused one; null when it has no link now.
+     */
+    fun actingOn(key: String): kotlin.coroutines.CoroutineContext? =
+        Connection.linkOf(key)?.let { org.avmedia.gshockapi.casio.WatchLink.actingOn(it) }
+
     /** Makes the watch with [address] the one the single-watch calls run on; false when it has no link now. */
     fun focus(address: String): Boolean = Connection.focus(address)
 
