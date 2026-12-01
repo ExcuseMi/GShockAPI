@@ -110,6 +110,19 @@ object Connection {
         releaseBleManager()
     }
 
+    /**
+     * Closes the connection of the watch with [address] only: another watch's connection stays. A manager that has not
+     * connected a watch yet counts as this one's.
+     */
+    fun disconnect(address: String) {
+        val of = bleManager?.deviceAddress()
+        if (of != null && !of.equals(address, ignoreCase = true)) {
+            Timber.i("Not disconnecting $address: the connection is $of")
+            return
+        }
+        releaseBleManager()
+    }
+
     fun close() {
         releaseBleManager()
     }
@@ -207,7 +220,7 @@ object Connection {
         context: Context,
         deviceId: String?,
     ) {
-        ProgressEvents.onNext("ConnectionStarted")
+        ProgressEvents.onNext("ConnectionStarted", null, deviceId?.ifEmpty { null })
         scope.launch {
             if (deviceId.isNullOrEmpty()) {
                 if (!isBluetoothEnabled(context)) {
@@ -227,11 +240,11 @@ object Connection {
             ?.let { device ->
                 when (val result = connectToDevice(device)) {
                     is ConnectionResult.Error ->
-                        ProgressEvents.onNext("ApiError", "Connection error: ${result.message}")
+                        ProgressEvents.onNext("ApiError", "Connection error: ${result.message}", address)
                     ConnectionResult.Success -> Unit
                 }
             }
-            ?: ProgressEvents.onNext("ApiError", "Cannot obtain remote device")
+            ?: ProgressEvents.onNext("ApiError", "Cannot obtain remote device", address)
     }
 
     fun isBluetoothEnabled(context: Context): Boolean {

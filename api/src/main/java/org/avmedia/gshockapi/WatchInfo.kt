@@ -786,13 +786,13 @@ data object WatchInfo {
     @RequiresApi(Build.VERSION_CODES.O)
     fun setNameAndModel(name: String) {
         one.setNameAndModel(name)
-        ProgressEvents.onNext("DeviceName", one.name)
+        ProgressEvents.onNext("DeviceName", one.name, one.address.ifEmpty { null })
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
     fun setAddress(address: String) {
         one.setAddress(address)
-        ProgressEvents.onNext("DeviceAddress", address)
+        ProgressEvents.onNext("DeviceAddress", address, address)
     }
 
     @RequiresApi(Build.VERSION_CODES.O)

@@ -49,6 +49,9 @@ interface GShock {
 
     fun close()
 
+    /** The address of the watch this manager connects, null before its first connect. */
+    fun deviceAddress(): String? = null
+
     fun setDataCallback(dataCallback: IDataReceived?)
 
     /** The handler now installed (null when none). */
@@ -119,6 +122,9 @@ private class GShockManagerImpl(
 
     var dataReceivedCallback: IDataReceived? = null
     private lateinit var device: BluetoothDevice
+
+    /** The address of the watch this manager connects, null before its first connect. */
+    override fun deviceAddress(): String? = if (::device.isInitialized) device.address else null
     override var connectionState = ConnectionState.DISCONNECTED
     private lateinit var onConnected: OnConnectedType
 
@@ -300,6 +306,7 @@ private class GShockManagerImpl(
         onConnected: OnConnectedType,
     ) {
         this.onConnected = onConnected
+        this.device = device
         org.avmedia.gshockapi.casio.WatchLink.link.connection.setup.reset()
 
         connect(device)
@@ -364,7 +371,7 @@ private class GShockManagerImpl(
         @SuppressLint("MissingPermission")
         override fun onDeviceConnected(device: BluetoothDevice) {
             Timber.i("$device onDeviceConnected — waiting for service discovery")
-            ProgressEvents.onNext("ConnectionStarted")
+            ProgressEvents.onNext("ConnectionStarted", null, device.address)
             connectionState = ConnectionState.CONNECTING
             org.avmedia.gshockapi.casio.WatchLink.link.connection.setup.reset()
         }
@@ -374,7 +381,7 @@ private class GShockManagerImpl(
             reason: Int,
         ) {
             Timber.w("$device onDeviceFailedToConnect, reason=$reason")
-            ProgressEvents.onNext("ConnectionFailed")
+            ProgressEvents.onNext("ConnectionFailed", null, device.address)
             connectionState = ConnectionState.DISCONNECTED
         }
 
@@ -389,7 +396,7 @@ private class GShockManagerImpl(
             }
 
             if (device.name == null) {
-                ProgressEvents.onNext("ApiError", "Cannot obtain device name")
+                ProgressEvents.onNext("ApiError", "Cannot obtain device name", device.address)
                 return
             }
 
@@ -399,9 +406,9 @@ private class GShockManagerImpl(
             org.avmedia.gshockapi.casio.WatchLink.link.onGattReady()
 
             connectionState = ConnectionState.CONNECTED
-            ProgressEvents.onNext("DeviceName", name)
-            ProgressEvents.onNext("DeviceAddress", device.address)
-            ProgressEvents.onNext("ConnectionSetupComplete", device)
+            ProgressEvents.onNext("DeviceName", name, device.address)
+            ProgressEvents.onNext("DeviceAddress", device.address, device.address)
+            ProgressEvents.onNext("ConnectionSetupComplete", device, device.address)
 
             Timber.i("onDeviceReady: complete")
         }
@@ -415,7 +422,7 @@ private class GShockManagerImpl(
             device: BluetoothDevice,
             reason: Int,
         ) {
-            ProgressEvents.onNext("Disconnect", device)
+            ProgressEvents.onNext("Disconnect", device, device.address)
             // Jobs asked from now on wait for the link and its setup (up to their deadline); the connection setup starts over.
             // A LifeLog read in progress ends with it (it must not run its setup on the next one).
             org.avmedia.gshockapi.casio.WatchLink.link.onGattLost()
@@ -610,7 +617,7 @@ private class GShockManagerImpl(
         if (characteristicUUIDs.isEmpty() &&
             !ReconnectWait.awaitLink({ characteristicUUIDs.isNotEmpty() && writeCharacteristicHolder != null })
         ) {
-            ProgressEvents.onNext("ApiError", ReconnectWait.NOT_CONNECTED_MESSAGE)
+            ProgressEvents.onNext("ApiError", ReconnectWait.NOT_CONNECTED_MESSAGE, deviceAddress())
             return false
         }
 
@@ -661,7 +668,7 @@ private class GShockManagerImpl(
                 ?: false.also { Timber.w("No write result within ${CommandTable.REQUEST_TIMEOUT_MS} ms: request=0x$requestHex") }
         } catch (e: Exception) {
             Timber.e(e, "Error writing to characteristic ${characteristic?.uuid}")
-            ProgressEvents.onNext("ApiError", "Failed to write data: ${e.message}")
+            ProgressEvents.onNext("ApiError", "Failed to write data: ${e.message}", deviceAddress())
             disconnect()
             false
         }

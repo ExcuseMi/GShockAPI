@@ -146,7 +146,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
     suspend fun setTime(timeZone: String, timeMs: Long? = null, offsetFormSystemTime: Long? = null) {
         if (!ZoneId.getAvailableZoneIds().contains(timeZone)) {
             Timber.e("setTime: Invalid timezone $timeZone passed")
-            ProgressEvents.onNext("ApiError")
+            ProgressEvents.onNext("ApiError", null, link.watchInfo.address.ifEmpty { null })
             return
         }
         link.time.setTimezone(timeZone)

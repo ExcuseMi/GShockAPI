@@ -93,20 +93,21 @@ class GShockAPI(
     override suspend fun init(): Boolean {
         Timber.i(" >>> init called...")
         IO.init()
+        val address = one.info.address.ifEmpty { null }
         val decision = one.initialize()
         if (!decision.complete && decision.error == null) {
             // A silent link: release it quietly; the watch advertises again and the next attempt starts.
             runCatching { disconnect() }
-            ProgressEvents.onNext("ConnectionFailed")
+            ProgressEvents.onNext("ConnectionFailed", null, address)
             return false
         }
         if (decision.error != null) {
             Timber.e(decision.error)
-            ProgressEvents.onNext("Error", decision.error)
+            ProgressEvents.onNext("Error", decision.error, address)
             return false
         }
-        ProgressEvents.onNext("ButtonPressedInfoReceived")
-        ProgressEvents.onNext("WatchInitializationCompleted")
+        ProgressEvents.onNext("ButtonPressedInfoReceived", null, address)
+        ProgressEvents.onNext("WatchInitializationCompleted", null, address)
         Timber.i("Watch initialization complete event emitted")
         return true
     }
@@ -609,6 +610,10 @@ class GShockAPI(
      */
     override fun disconnect() {
         Connection.disconnect()
+    }
+
+    override fun disconnect(address: String) {
+        Connection.disconnect(address)
     }
 
     /**

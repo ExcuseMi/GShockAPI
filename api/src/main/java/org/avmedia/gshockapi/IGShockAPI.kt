@@ -340,6 +340,11 @@ interface IGShockAPI {
     fun disconnect()
 
     /**
+     * Disconnects the watch with Bluetooth [address] only: another connected watch stays connected.
+     */
+    fun disconnect(address: String) = disconnect()
+
+    /**
      * Closes the API and releases all underlying Bluetooth resources.
      */
     fun close()
