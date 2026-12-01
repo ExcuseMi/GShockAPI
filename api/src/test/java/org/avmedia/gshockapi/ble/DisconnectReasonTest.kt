@@ -46,4 +46,24 @@ class DisconnectReasonTest {
         assertEquals(false, DisconnectReason.endedAfterTransfer(t + 10_000L))
         DisconnectReason.lastTransferEndMs = 0L
     }
+
+    /** Two watches: a transfer on A makes only A's 0x13 the watch's own end; B's record and the focused one stay apart. */
+    @Test fun eachWatchKeepsItsOwnTransferEndAndDisconnect() = kotlinx.coroutines.runBlocking {
+        val links = org.avmedia.gshockapi.link.testLinks()
+        val a = org.avmedia.gshockapi.link.readyLink(links, "A", org.avmedia.gshockapi.link.FakeGatt())
+        val b = org.avmedia.gshockapi.link.readyLink(links, "B", org.avmedia.gshockapi.link.FakeGatt())
+        val focusedBefore = DisconnectReason.lastTransferEndMs
+        // A real transfer job on A sets A's transfer end only.
+        assertEquals(true, a.transfer("test", 5_000L) { 1 }.await().ok)
+        assertEquals(true, a.disconnects.lastTransferEndMs > 0L)
+        assertEquals(0L, b.disconnects.lastTransferEndMs)
+        assertEquals("the focused watch's record is not A's", focusedBefore, DisconnectReason.lastTransferEndMs)
+        val t = a.disconnects.lastTransferEndMs
+        b.disconnects.onDisconnect(0x13, t + 51_000L, null, null, null)
+        a.disconnects.onDisconnect(0x13, t + 51_000L, null, null, null)
+        assertEquals(true, a.disconnects.endedAfterTransfer(t + 52_000L))
+        assertEquals("B had no transfer", false, b.disconnects.endedAfterTransfer(t + 52_000L))
+        assertEquals(false, b.disconnects.last!!.afterTransfer)
+        assertEquals(true, a.disconnects.last!!.afterTransfer)
+    }
 }
