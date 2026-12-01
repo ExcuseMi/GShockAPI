@@ -42,7 +42,7 @@ class ProtocolDriversTest {
             val protocol = WatchInfo.resolvedFor(name).second
             val expected = if (name in GMW) "gmw" else when (protocol) {
                 OceanusProtocol -> "oceanus"
-                MipProtocol -> "mip"
+                MipProtocol -> "mip" // mip.json through GmwDriver, no longer a protocol driver
                 AnalogueProtocol -> "analogue"
                 org.avmedia.gshockapi.protocols.H5600Protocol -> "h5600"
                 else -> "standard"
@@ -51,6 +51,9 @@ class ProtocolDriversTest {
         }
         // At least one model of each family is in the list.
         assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        // MipProtocol's models have their data file: no protocol driver serves them.
+        assertTrue(Drivers.driverFor("CASIO GW-BX5600") is GmwDriver)
+        assertTrue(ProtocolDriver.BUILT_IN.none { it.matches("CASIO GW-BX5600") || it.id == "mip" })
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.

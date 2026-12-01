@@ -14,7 +14,6 @@ import org.avmedia.gshockapi.WatchInfo
 import org.avmedia.gshockapi.link.LinkState
 import org.avmedia.gshockapi.model.Alarm
 import org.avmedia.gshockapi.protocols.AnalogueProtocol
-import org.avmedia.gshockapi.protocols.MipProtocol
 import org.avmedia.gshockapi.protocols.OceanusProtocol
 import org.avmedia.gshockapi.protocols.StandardProtocol
 import org.avmedia.gshockapi.protocols.WatchProtocol
@@ -85,11 +84,13 @@ class ProtocolDriver(override val id: String, private val protocol: WatchProtoco
     }
 
     companion object {
-        /** The library's protocol families other than the H5600's (which has its data file and [H5600Driver]). */
+        /**
+         * The library's protocol families without a data file. The H5600 family has [H5600Driver]; MipProtocol's models
+         * (GW-BX5600) have mip.json, so no protocol driver here serves them.
+         */
         val BUILT_IN: List<ProtocolDriver> by lazy {
             listOf(
                 ProtocolDriver("oceanus", OceanusProtocol),
-                ProtocolDriver("mip", MipProtocol),
                 ProtocolDriver("analogue", AnalogueProtocol),
                 ProtocolDriver("standard", StandardProtocol),
             )
