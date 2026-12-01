@@ -88,7 +88,7 @@ class GmwDriverTest {
 
     @Test fun theDriverIsChosenByModelAndOthersKeepTheirPath() {
         for (name in models) assertEquals(name, "gmw", Drivers.driverFor(name)?.id)
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") is ProtocolDriver)
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") is ProtocolDriver)
         assertTrue(Drivers.driverFor("CASIO GMW-BZ5000") is ProtocolDriver)
         assertTrue(Drivers.driverFor("CASIO DW-H5600") is H5600Driver)
         assertNull(Drivers.driverFor("CASIO GMW-B5000X"))

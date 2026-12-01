@@ -29,7 +29,7 @@ class ProtocolDriversTest {
     }
 
     private val names = listOf(
-        "CASIO GW-B5600", "CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GA-B2100", "CASIO ECB-30", "CASIO ABL-100WE",
+        "CASIO GW-B5600", "CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GA-B2100", "CASIO GSR-H1000", "CASIO ECB-30", "CASIO ABL-100WE",
         "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100", "CASIO OCW-S400", "CASIO OCW-S7000",
         "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000", "CASIO GW-B5600#",
     )
@@ -54,9 +54,9 @@ class ProtocolDriversTest {
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.
-        assertTrue(Drivers.driverFor("CASIO GA-B2100") !is DataDriver)
-        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GA-B2100"))
-        assertNull(Drivers.alarmCount("CASIO GA-B2100"))
+        assertTrue(Drivers.driverFor("CASIO GSR-H1000") !is DataDriver)
+        assertEquals(emptySet<String>(), Drivers.capabilities("CASIO GSR-H1000"))
+        assertNull(Drivers.alarmCount("CASIO GSR-H1000"))
     }
 
     @Test fun theCapabilitiesAreTheModelTablesAnswers() {
@@ -75,7 +75,7 @@ class ProtocolDriversTest {
     }
 
     @Test fun everyKeyIsRefusedWithoutTheLinkAndNothingIsSent() = runTest {
-        val watch = NoLink("CASIO GA-B2100")
+        val watch = NoLink("CASIO GSR-H1000")
         val bound = Drivers.bind(watch)
         for (r in listOf(bound.get(Keys.ALARMS), bound.set(Keys.ALARMS, listOf(AlarmSlot(7, 0, true))), bound.set(Keys.TIME, TimeSync("Europe/Brussels")),
             bound.get(Keys.BATTERY), bound.get(Keys.HOME_TIME), bound.get(Keys.worldCity(1)), bound.get(Keys.BUTTON))) {

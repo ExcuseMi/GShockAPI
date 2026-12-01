@@ -18,7 +18,7 @@ import org.avmedia.gshockapi.model.Event
  * ([DataFile.keepsConnection] false): they connect for their scheduled time adjustment or a button press.
  */
 @RequiresApi(Build.VERSION_CODES.O)
-class GmwDriver(file: DataFile) : DataDriver(file) {
+open class GmwDriver(file: DataFile) : DataDriver(file) {
     override fun frameSetting(key: String): FrameSetting? = if (key == ButtonTone.key) ButtonTone else super.frameSetting(key)
 
     override suspend fun <T : Any> get(conn: WatchConnection, key: Key<T>): DriverResult<T> {

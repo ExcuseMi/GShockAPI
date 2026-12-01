@@ -173,7 +173,9 @@ abstract class StandardGolden(private val names: List<String>, private val fileI
                     val unknown = (field.key == Keys.DATE_FORMAT && f.size > 4 && f[4].toInt() !in 0..1) ||
                         (field.key == Keys.WEEKDAY_LANGUAGE && f.size > 5 && f[5].toInt() !in 0..5)
                     when {
-                        old == null || unknown -> assertNull("$name ${field.key} ${hex(f)}", got)
+                        // A 0x13 frame under 6 bytes (the watches send 17) is read by no setting here, as in gmw.json; the
+                        // old decoder of a model without date order or weekday language still reads one of 3 to 5 bytes.
+                        old == null || unknown || f.size < 6 -> assertNull("$name ${field.key} ${hex(f)}", got)
                         else -> assertEquals("$name ${field.key} ${hex(f)}", field.get(old), got)
                     }
                 }
