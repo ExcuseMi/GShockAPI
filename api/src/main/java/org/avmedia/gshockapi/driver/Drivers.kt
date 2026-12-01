@@ -27,6 +27,9 @@ object Drivers {
     /** The library's Standard family files (the other StandardProtocol models; [StandardDriver]). */
     const val STANDARD_FILE = "org/avmedia/gshockapi/driver/standard.json"
 
+    /** The library's ECB file (family "standard"). */
+    const val ECB_FILE = "org/avmedia/gshockapi/driver/ecb.json"
+
     /** The library's H5600 family file, parsed and checked. */
     val h5600File: DataFile by lazy { DataFile.load(resource(H5600_FILE)).getOrThrow() }
 
@@ -35,6 +38,7 @@ object Drivers {
             f.register(resource(H5600_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(GMW_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(STANDARD_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(ECB_FILE), fromLibrary = true).getOrThrow()
             runCatching { Drivers::class.java.classLoader?.let { f.registerClasspath(it) } }
         }
     }

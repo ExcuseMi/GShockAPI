@@ -154,6 +154,9 @@ object Keys {
     /** The minute of the hour of that scheduled connection, 0 to 59. */
     val TIME_ADJUSTMENT_MINUTES = Key.of<Int>("time.adjustment_minutes")
 
+    /** Do not disturb on (true) or off (`Settings.DnD`): the ECB models (ecb.json), 0x13 byte 1 bit 0x40, set means off. */
+    val DO_NOT_DISTURB = Key.of<Boolean>("sound.do_not_disturb")
+
     /** The watch's temperature sensor in degrees Celsius (`WatchApi.getWatchTemperature`). */
     val TEMPERATURE = Key.of<Int>("watch.temperature", writable = false)
 

@@ -61,6 +61,7 @@ abstract class StandardGolden(private val names: List<String>, private val fileI
                 if (i.hasTemperature) add(Keys.TEMPERATURE.id)
                 if (i.hasReminders) add(Keys.REMINDERS.id)
                 if (i.hasStepCounter) add(Keys.STEPS_TODAY.id)
+                if (i.findButtonUserDefined) add(Keys.DO_NOT_DISTURB.id)
             }
         }
 
@@ -123,6 +124,7 @@ abstract class StandardGolden(private val names: List<String>, private val fileI
         Field(Keys.POWER_SAVING, listOf(true, false), { it.powerSavingMode }, { s, v -> s.copy(powerSavingMode = v as Boolean) }),
         Field(Keys.AUTO_LIGHT, listOf(true, false), { it.autoLight }, { s, v -> s.copy(autoLight = v as Boolean) }),
         Field(Keys.BUTTON_TONE, listOf(true, false), { it.buttonTone }, { s, v -> s.copy(buttonTone = v as Boolean) }),
+        Field(Keys.DO_NOT_DISTURB, listOf(true, false), { it.DnD }, { s, v -> s.copy(DnD = v as Boolean) }),
         Field(Keys.LIGHT_DURATION, listOf("short", "long"), { if (it.lightDuration == "4s") "long" else "short" },
             { s, v -> s.copy(lightDuration = if (v == "long") "4s" else "2s") }),
         Field(Keys.DATE_FORMAT, listOf("mm_dd", "dd_mm"), { if (it.dateFormat == "DD:MM") "dd_mm" else "mm_dd" },

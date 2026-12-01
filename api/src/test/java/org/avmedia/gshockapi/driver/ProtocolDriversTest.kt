@@ -40,7 +40,7 @@ class ProtocolDriversTest {
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
-            val expected = if (name in GMW) "gmw" else when (protocol) {
+            val expected = if (name in GMW) "gmw" else if (name in EcbDriverTest.NAMES) "ecb" else when (protocol) {
                 OceanusProtocol -> "oceanus"
                 MipProtocol -> "mip"
                 AnalogueProtocol -> "analogue"
@@ -50,7 +50,7 @@ class ProtocolDriversTest {
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
         // At least one model of each family is in the list.
-        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw", "ecb"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.
