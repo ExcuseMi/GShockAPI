@@ -3,15 +3,17 @@ package org.avmedia.gshockapi.io
 import android.os.Build
 import androidx.annotation.RequiresApi
 import org.avmedia.gshockapi.link.WatchLink
+import org.avmedia.gshockapi.model.Settings
 import org.avmedia.gshockapi.model.SmartAlarm
 import org.avmedia.gshockapi.model.SoundMode
 import org.avmedia.gshockapi.model.WatchFaceItem
 import org.avmedia.gshockapi.protocols.H5600Protocol
 import org.avmedia.gshockapi.utils.Utils
+import org.json.JSONObject
 import timber.log.Timber
 
 /**
- * One link's DW-H5600 settings packets: sound mode (`42`), watch face (`51`), smart alarm (`50`), the time manager
+ * One link's DW-H5600 settings packets: basic settings (`13`), sound mode (`42`), watch face (`51`), smart alarm (`50`), the time manager
  * (`39`) and the home location (`24`). Reads go through this link's [LinkRawSettings]; writes are its checked
  * read-modify-write, so they keep unknown bytes. Only a link whose own model speaks the H5600 protocol takes them.
  * Made only by its link's [LinkIO]; the packet layout is described in [H5600SettingsIO].
@@ -137,7 +139,30 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
         }
     }
 
+    // ---- Basic settings (0x13) ----
+
+    /** Reads the basic settings packet and decodes it with the decoder every watch uses. Throws when the watch does not answer. */
+    suspend fun getBasicSettings(): Settings {
+        val info = link.watchInfo.info
+        return SettingsIOFunctional.decode(readChecked(BASIC_SETTINGS_CODE, info.settingsSize).toHex(), info).getOrThrow()
+    }
+
+    /**
+     * Writes the fields of [settings] into the basic settings packet: read, change only the bits the settings model
+     * owns ([SettingsIOFunctional.applyTo]), write, read back. The other bits and bytes (length unit, step reminder,
+     * night window of the health settings) stay as the watch has them.
+     */
+    suspend fun setBasicSettings(settings: JSONObject) {
+        val info = link.watchInfo.info
+        val fields = settings.keys().asSequence().associateWith { key -> settings.opt(key).takeUnless { settings.isNull(key) } }
+        modifyChecked(BASIC_SETTINGS_CODE, SettingsIOFunctional.OWNED_BYTES, info.settingsSize) { packet ->
+            SettingsIOFunctional.applyTo(packet, fields, info)
+        }
+    }
+
     internal companion object {
+        /** CASIO_SETTING_FOR_BASIC: time format, light, tone, vibration, chime, do not disturb, power saving. */
+        const val BASIC_SETTINGS_CODE = 0x13
         const val SOUND_MODE_CODE = 0x42
         const val WATCH_FACE_CODE = 0x51
         const val SMART_ALARM_CODE = 0x50
