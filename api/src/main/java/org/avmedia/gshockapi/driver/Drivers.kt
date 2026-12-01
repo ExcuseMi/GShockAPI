@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 import timber.log.Timber
 
 /**
- * The library's drivers: the built-in family files (the H5600, GMW-B5000 and MTG files in the library's resources) with their code
+ * The library's drivers: the built-in family files (the H5600, GMW-B5000, MTG and OCW files in the library's resources) with their code
  * drivers, the other protocol families of the model table ([ProtocolDriver.BUILT_IN]), the files found on the classpath ([ModelFiles.INDEX]) or registered by the app ([files]), then the drivers
  * other libraries ship ([DriverRegistry.serviceDrivers]). A built-in one wins. Asking is cheap: a driver is made once per
  * model name and made again only after a file is registered.
@@ -27,14 +27,18 @@ object Drivers {
     /** The library's AnalogueProtocol family file (MTG-B1000, MTG-B3000, MTG-B3100). */
     const val MTG_FILE = "org/avmedia/gshockapi/driver/mtg.json"
 
+    /** The library's OceanusProtocol family file (OCW-S400, OCW-S7000). */
+    const val OCW_FILE = "org/avmedia/gshockapi/driver/ocw.json"
+
     /** The library's H5600 family file, parsed and checked. */
     val h5600File: DataFile by lazy { DataFile.load(resource(H5600_FILE)).getOrThrow() }
 
     val files: ModelFiles by lazy {
-        ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily(), MtgFamily()))).also { f ->
+        ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily(), MtgFamily(), OcwFamily()))).also { f ->
             f.register(resource(H5600_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(GMW_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(MTG_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(OCW_FILE), fromLibrary = true).getOrThrow()
             runCatching { Drivers::class.java.classLoader?.let { f.registerClasspath(it) } }
         }
     }

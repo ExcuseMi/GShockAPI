@@ -40,10 +40,13 @@ class ProtocolDriversTest {
     /** The AnalogueProtocol models have their data file and code driver ([MtgDriver]): the analogue ProtocolDriver serves none. */
     private val MTG = setOf("CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100")
 
+    /** The OceanusProtocol models have their data file and code driver ([OcwDriver]): the oceanus ProtocolDriver serves none. */
+    private val OCW = setOf("CASIO OCW-S400", "CASIO OCW-S7000")
+
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
-            val expected = if (name in GMW) "gmw" else if (name in MTG) "mtg" else when (protocol) {
+            val expected = if (name in GMW) "gmw" else if (name in MTG) "mtg" else if (name in OCW) "ocw" else when (protocol) {
                 OceanusProtocol -> "oceanus"
                 MipProtocol -> "mip"
                 AnalogueProtocol -> "analogue"
@@ -53,7 +56,7 @@ class ProtocolDriversTest {
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
         // At least one model of each family is in the list.
-        assertEquals(setOf("oceanus", "mip", "mtg", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        assertEquals(setOf("ocw", "mip", "mtg", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.
