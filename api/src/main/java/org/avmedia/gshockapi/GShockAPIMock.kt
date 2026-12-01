@@ -332,6 +332,11 @@ class GShockAPIMock(private val context: Context) : IGShockAPI {
         return org.avmedia.gshockapi.casio.NotificationSender.Outcome.SENT
     }
 
+    override fun onNotificationSignals(onStart: () -> Unit, onLinkEnded: () -> Unit) = Unit
+
+    override suspend fun deleteAppNotification(id: Int): org.avmedia.gshockapi.casio.NotificationSender.Outcome =
+        org.avmedia.gshockapi.casio.NotificationSender.Outcome.SENT
+
     override fun supportsAppNotifications(): Boolean {
         return true
     }

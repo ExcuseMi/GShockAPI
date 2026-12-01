@@ -20,7 +20,11 @@ class NotificationDescribeTest {
 
     @Test
     fun saysWhatIsOverTheWatchLimit() {
-        val n = AppNotification(NotificationType.MESSAGE, "20261201T100500", "A", "x".repeat(45), "y", id = 1)
-        assertEquals(true, AppNotificationIOFunctional.describe(frame(n)).endsWith("; over the watch's limit: title"))
+        // The encoder cuts each field, so a frame over the limit is built by hand here: a title of 45 bytes.
+        val n = AppNotification(NotificationType.MESSAGE, "20261201T100500", "A", "x".repeat(40), "y", id = 1)
+        val plain = AppNotificationIOFunctional.encodeNotificationPacket(n)
+        val at = 22 + 2 + 1
+        val long = plain.copyOfRange(0, at) + byteArrayOf(45, 0) + ByteArray(45) { 'x'.code.toByte() } + plain.copyOfRange(at + 2 + 40, plain.size)
+        assertEquals(true, AppNotificationIOFunctional.describe(AppNotificationIOFunctional.xorEncodeBuffer(long, 0xFF)).endsWith("; over the watch's limit: title"))
     }
 }

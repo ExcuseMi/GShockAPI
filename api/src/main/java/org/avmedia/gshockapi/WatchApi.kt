@@ -297,8 +297,23 @@ class WatchApi internal constructor(private val link: WatchLink) {
     suspend fun sendAppNotificationAndWait(notification: AppNotification): NotificationSender.Outcome =
         queueAppNotification(notification).await()
 
-    private fun queueAppNotification(notification: AppNotification): Deferred<NotificationSender.Outcome> {
-        val encoded = AppNotificationIOFunctional.encodeNotificationPacket(NotificationIds.assign(notification))
+    /**
+     * What the app does for this watch's notification list: [onStart] at each start command of the watch (`3D 00`, `01`,
+     * `02`: it sends again what is not on the watch), [onLinkEnded] when the link ended (nothing is on the watch then).
+     */
+    fun onNotificationSignals(onStart: () -> Unit, onLinkEnded: () -> Unit) {
+        link.notifications.gate.onStart = { onStart() }
+        link.notifications.onLinkEnded = onLinkEnded
+    }
+
+    /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
+    suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
+        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).await()
+
+    private fun queueAppNotification(notification: AppNotification): Deferred<NotificationSender.Outcome> =
+        queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(NotificationIds.assign(notification)))
+
+    private fun queueFrame(encoded: ByteArray): Deferred<NotificationSender.Outcome> {
         val encrypted = AppNotificationIOFunctional.xorEncodeBuffer(encoded, 0xFF)
         val sender = link.notifications.sender
         sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS

@@ -567,6 +567,12 @@ class GShockAPI(
     override suspend fun sendAppNotificationAndWait(notification: AppNotification): org.avmedia.gshockapi.casio.NotificationSender.Outcome =
         one.sendAppNotificationAndWait(notification)
 
+    @Deprecated(SINGLE_WATCH)
+    override fun onNotificationSignals(onStart: () -> Unit, onLinkEnded: () -> Unit) = one.onNotificationSignals(onStart, onLinkEnded)
+
+    @Deprecated(SINGLE_WATCH)
+    override suspend fun deleteAppNotification(id: Int): org.avmedia.gshockapi.casio.NotificationSender.Outcome = one.deleteAppNotification(id)
+
     /**
      * Checks if the connected watch supports receiving app notifications.
      *

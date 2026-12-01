@@ -196,6 +196,7 @@ class WatchLink internal constructor(
     /** The link dropped (the watch may come back by itself): its jobs wait or end, the next `0x10` answer starts a new setup. */
     fun onGattLost() {
         drops++
+        notifications.linkEnded()
         jobs.linkDown("The link to the watch was closed.")
         connection.setup.onLinkLost()
         // A LifeLog read in progress ends with the link (it must not run its setup on the next one).
