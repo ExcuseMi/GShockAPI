@@ -31,15 +31,18 @@ class ProtocolDriversTest {
     private val names = listOf(
         "CASIO GW-B5600", "CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GA-B2100", "CASIO ECB-30", "CASIO ABL-100WE",
         "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100", "CASIO OCW-S400", "CASIO OCW-S7000",
-        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000",
+        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000", "CASIO GMW-BZ5000",
     )
+
+    /** The GMW-B5000 family has its data file and code driver ([GmwDriver]); the GMW-BZ5000 through its model file. */
+    private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GMW-BZ5000")
 
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
-            val expected = when (protocol) {
+            val expected = if (name in GMW) "gmw" else when (protocol) {
                 OceanusProtocol -> "oceanus"
-                MipProtocol -> "mip"
+                MipProtocol -> "mip" // mip.json through GmwDriver, no longer a protocol driver
                 AnalogueProtocol -> "analogue"
                 org.avmedia.gshockapi.protocols.H5600Protocol -> "h5600"
                 else -> "standard"
@@ -47,7 +50,10 @@ class ProtocolDriversTest {
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
         // At least one model of each family is in the list.
-        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        // MipProtocol's models have their data file: no protocol driver serves them.
+        assertTrue(Drivers.driverFor("CASIO GW-BX5600") is GmwDriver)
+        assertTrue(ProtocolDriver.BUILT_IN.none { it.matches("CASIO GW-BX5600") || it.id == "mip" })
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.

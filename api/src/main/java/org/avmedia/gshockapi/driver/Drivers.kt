@@ -8,9 +8,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import timber.log.Timber
 
 /**
- * The library's drivers: the built-in family files (the H5600 file in the library's resources) with their code
+ * The library's drivers: the built-in family files (the H5600, GMW-B5000 and MIP files in the library's resources) with their code
  * drivers, the other protocol families of the model table ([ProtocolDriver.BUILT_IN]), the files found on the classpath ([ModelFiles.INDEX]) or registered by the app ([files]), then the drivers
  * other libraries ship ([DriverRegistry.serviceDrivers]). A built-in one wins. Asking is cheap: a driver is made once per
  * model name and made again only after a file is registered.
@@ -20,12 +21,24 @@ object Drivers {
     /** The library's own family file, as a class-path resource next to this class. */
     const val H5600_FILE = "org/avmedia/gshockapi/driver/h5600.json"
 
+    /** The library's GMW-B5000 family file. */
+    const val GMW_FILE = "org/avmedia/gshockapi/driver/gmw.json"
+
+    /** The GMW-BZ5000's model file: the GMW-B5000 family file with this model's differences. */
+    const val GMW_BZ5000_FILE = "org/avmedia/gshockapi/driver/gmw-bz5000.json"
+
+    /** The library's MIP family file (GW-BX5600). */
+    const val MIP_FILE = "org/avmedia/gshockapi/driver/mip.json"
+
     /** The library's H5600 family file, parsed and checked. */
     val h5600File: DataFile by lazy { DataFile.load(resource(H5600_FILE)).getOrThrow() }
 
     val files: ModelFiles by lazy {
-        ModelFiles(ModelFiles.families(listOf(H5600Family()))).also { f ->
+        ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily(), MipFamily()))).also { f ->
             f.register(resource(H5600_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(GMW_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(GMW_BZ5000_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(MIP_FILE), fromLibrary = true).getOrThrow()
             runCatching { Drivers::class.java.classLoader?.let { f.registerClasspath(it) } }
         }
     }
@@ -41,7 +54,10 @@ object Drivers {
     fun driverFor(advertisedName: String): WatchDriver? {
         val name = DataFile.modelName(advertisedName)
         if (name.isEmpty()) return null
-        val d = made.getOrPut(name) { files.driverFor(name) ?: ProtocolDriver.BUILT_IN.firstOrNull { it.matches(advertisedName) } ?: outside.driverFor(advertisedName) ?: none }
+        val d = made.getOrPut(name) {
+            (files.driverFor(name) ?: ProtocolDriver.BUILT_IN.firstOrNull { it.matches(advertisedName) } ?: outside.driverFor(advertisedName) ?: none)
+                .also { Timber.i("Driver for $name: ${if (it === none) "none (the existing code path)" else "${it.id} (${it.javaClass.simpleName})"}") }
+        }
         return d.takeIf { it !== none }
     }
 
