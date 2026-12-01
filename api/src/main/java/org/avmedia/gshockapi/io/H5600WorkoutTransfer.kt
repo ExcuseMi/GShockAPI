@@ -46,6 +46,8 @@ class WorkoutTransfer(
     private val sessionTimeoutMs: Long = org.avmedia.gshockapi.casio.LongProcess.WORKOUT.totalMs!!,
     private val readTimeoutMs: Long = 10_000L,
     private val log: (String) -> Unit = {},
+    /** The key of the watch's link, for the copies of its reads ([WatchDataTap.Read.watch]). */
+    private val watch: String = "",
 ) {
     private class Fail(val text: String, val refused: Boolean = false, val failReason: Int? = null) : Exception(text)
 
@@ -268,7 +270,7 @@ class WorkoutTransfer(
         // The one-minute walking laps (header offset 55) are read to keep the chain complete; they are not decoded yet.
         val minute = chain(h, CAT_LAPS, h.minuteLapAddress, h.minuteLapBytes) ?: throw Fail("workout in slot $slot: minute lap blocks could not be read")
         log("Workout read: slot $slot 20 ${laps.size} lap blocks, ${minute.size} minute lap blocks")
-        return WorkoutSessionBuilder.build(slot, h, data, laps).also { WatchDataTap.workout(h, data, laps, it) }
+        return WorkoutSessionBuilder.build(slot, h, data, laps).also { WatchDataTap.workout(h, data, laps, it, watch) }
     }
 
     /**
