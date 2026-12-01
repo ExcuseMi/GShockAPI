@@ -42,6 +42,9 @@ interface WatchConnection {
 @RequiresApi(Build.VERSION_CODES.O)
 class LinkConnection(private val link: WatchLink) : WatchConnection {
     override val name: String get() = link.watchInfo.name
+
+    /** The key of this watch's link (its address). */
+    val key: String get() = link.key
     override val state: StateFlow<LinkState> get() = link.state
     val api: WatchApi get() = link.api
 
@@ -51,7 +54,10 @@ class LinkConnection(private val link: WatchLink) : WatchConnection {
     /** The raw kind of this connection (the 0x10 answer), null while it is not known. */
     fun connectionKind(): Int? = link.button.getConnectionKind()
 
-    override suspend fun readFrame(code: Int): ByteArray? = link.rawSettings.readFrame(code)
+    override suspend fun readFrame(code: Int): ByteArray? {
+        link.checkTracked()
+        return link.rawSettings.readFrame(code)
+    }
 
     override suspend fun modify(
         code: Int,
@@ -59,5 +65,8 @@ class LinkConnection(private val link: WatchLink) : WatchConnection {
         expectedBack: (before: ByteArray, written: ByteArray) -> ByteArray,
         matches: (back: ByteArray, expected: ByteArray) -> Boolean,
         change: (ByteArray) -> ByteArray?,
-    ): SettingWriteResult = link.rawSettings.modifySafe(code, touched, expectedBack, matches, change)
+    ): SettingWriteResult {
+        link.checkTracked()
+        return link.rawSettings.modifySafe(code, touched, expectedBack, matches, change)
+    }
 }

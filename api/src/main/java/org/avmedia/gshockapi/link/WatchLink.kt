@@ -9,6 +9,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import org.avmedia.gshockapi.LinkWatchInfo
 import org.avmedia.gshockapi.WatchApi
 import org.avmedia.gshockapi.ble.GetSetMode
@@ -120,8 +123,8 @@ class WatchLink internal constructor(
         connection.setup.onReset = { button.forgetAnswer() }
         // The end of the setup writes this watch's own time and DST values.
         connection.setup.timeWriter = {
-            // As this link's own work: a model whose time code is not per link yet runs it on this link.
-            scope.launch(org.avmedia.gshockapi.casio.WatchLink.actingOn(this)) {
+            // This link's own time code, for every model.
+            scope.launch {
                 // One more try when a read or the write did not get through and the watch is still there.
                 for (attempt in 1..TIME_WRITE_TRIES) {
                     val failed = runCatching { time.set() }.exceptionOrNull() ?: break
@@ -131,6 +134,57 @@ class WatchLink internal constructor(
                 }
             }
         }
+    }
+
+    /** This watch's transfer end and last disconnect, apart from every other watch's. */
+    val disconnects: org.avmedia.gshockapi.ble.DisconnectReason.Watch = org.avmedia.gshockapi.ble.DisconnectReason.Watch()
+
+    /** This watch's standard heart rate (presence, stream, measurements), apart from every other watch's. */
+    val heartRate: org.avmedia.gshockapi.ble.StandardHeartRate.Watch = org.avmedia.gshockapi.ble.StandardHeartRate.Watch()
+
+    /**
+     * False once this link left its registry ([WatchLinks.close]), and for the single-watch facade's own link, which no
+     * registry tracks: a driver on it fails at once.
+     */
+    @Volatile internal var tracked: Boolean = true
+
+    /** This watch as a driver's connection: every driver call on it is a job on this link. */
+    @get:androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+    val driverConnection: org.avmedia.gshockapi.driver.LinkConnection by lazy { org.avmedia.gshockapi.driver.LinkConnection(this) }
+
+    private var boundModel: String? = null
+    private var bound: org.avmedia.gshockapi.driver.BoundWatch? = null
+
+    /**
+     * This watch bound to the driver of its model: made the first time it is asked and made again when the model
+     * changes. Only a link of a registry has one: on any other it throws [IllegalStateException].
+     */
+    @get:androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+    val driver: org.avmedia.gshockapi.driver.BoundWatch
+        get() {
+            checkTracked()
+            val model = org.avmedia.gshockapi.driver.DataFile.modelName(watchInfo.name)
+            synchronized(this) {
+                bound?.takeIf { boundModel == model }?.let { return it }
+                return org.avmedia.gshockapi.driver.Drivers.bind(driverConnection).also { bound = it; boundModel = model }
+            }
+        }
+
+    /** Fails fast when this link is not tracked by a registry ([tracked]). */
+    internal fun checkTracked() = check(tracked) {
+        "No tracked connection for watch $key: the drivers work only on a link of WatchLinks (watch(address))"
+    }
+
+    /**
+     * The events of this watch's driver, bound again whenever this watch's model changes. Each watch has its own: a
+     * subscriber names its watch ([WatchApi.events]), never "the current one".
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @get:androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+    val events: kotlinx.coroutines.flow.Flow<org.avmedia.gshockapi.driver.WatchEvent> by lazy {
+        state.map { org.avmedia.gshockapi.driver.DataFile.modelName(watchInfo.name) }
+            .distinctUntilChanged()
+            .flatMapLatest { driver.events }
     }
 
     /** How often this link dropped: what was started before a drop (a text in several chunks) sees that it is on another link now. */
@@ -187,7 +241,7 @@ class WatchLink internal constructor(
             ),
         ) {
             // The watch ends the link about 51 s after a transfer by itself: its disconnect is told apart by this time.
-            try { block() } finally { org.avmedia.gshockapi.ble.DisconnectReason.onTransferEnded() }
+            try { block() } finally { disconnects.onTransferEnded() }
         }
 
     /**
@@ -215,7 +269,10 @@ class WatchLink internal constructor(
     /** A notification of this link's watch: a read that waits may take it as its answer. */
     fun onNotification(characteristic: UUID, bytes: ByteArray) = frames.onNotification(characteristic, bytes)
 
-    internal fun close() = jobs.close("The link to the watch was closed.")
+    internal fun close() {
+        tracked = false
+        jobs.close("The link to the watch was closed.")
+    }
 }
 
 /** The setup's time write: the first try and one more. */
