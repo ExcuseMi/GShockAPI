@@ -101,6 +101,25 @@ class WatchApi internal constructor(private val link: WatchLink) {
         return decision
     }
 
+    // Connection setup
+
+    /** True when this watch connected by itself (connection kind 13 or 14): nobody pressed a button. */
+    val automaticConnect: Boolean get() = link.connection.setup.isAutomaticConnect()
+
+    /** True once this watch's setup of the current connection is done (its first writes after a connection). */
+    val setupDone: Boolean get() = link.connection.setup.watchSetupDone
+
+    /** This watch's connection setup now: the kind of connection (null while not known), automatic, running, done. */
+    val connectionSetup: ConnectionSetupState
+        get() {
+            val setup = link.connection.setup
+            return ConnectionSetupState(setup.lastKind, setup.isAutomaticConnect(), setup.isRunning(), setup.watchSetupDone)
+        }
+
+    /** Waits up to [timeoutMs] in all for this watch's setup to be done (the library's steps idle, the watch's `47 01` in); false when it was not. */
+    suspend fun awaitSetup(timeoutMs: Long = link.connection.setup.watchSetupWaitMs): Boolean =
+        withTimeoutOrNull(timeoutMs) { link.connection.setup.awaitWatchSetup(timeoutMs) } ?: false
+
     // Button info
 
     suspend fun getPressedButton(): IO.WatchButton {
@@ -177,6 +196,17 @@ class WatchApi internal constructor(private val link: WatchLink) {
     var workoutSink: (suspend (WorkoutSession) -> Boolean)?
         get() = link.transfers.workouts.sink
         set(value) { link.transfers.workouts.sink = value }
+
+    /**
+     * [workoutSink] that is told the watch each workout is from: this watch's address when it is known (else its link's
+     * key), read when the workout is stored. The app's one sink for every watch, the single-watch link's too.
+     */
+    fun keepWorkouts(sink: suspend (watch: String, session: WorkoutSession) -> Boolean) {
+        workoutSink = { session -> sink(watchId(), session) }
+    }
+
+    /** This watch's address, else its link's key. */
+    private fun watchId(): String = link.watchInfo.address.ifEmpty { link.key }
 
     val workouts: SharedFlow<WorkoutSession> get() = link.transfers.workouts.workouts
 
@@ -266,6 +296,22 @@ class WatchApi internal constructor(private val link: WatchLink) {
     /** One raw settings frame (`0x45`, `0x4F`, ...) of this watch, null when it did not answer. */
     suspend fun readSettingFrame(code: Int): ByteArray? = link.rawSettings.readFrame(code)
 
+    /**
+     * One settings read of this watch by its [request] bytes: the code alone, or several bytes (`54 <activity> <item>`
+     * for an activity's item, `2E <unit>` for a tide unit). Waits up to [timeoutMs] for the first answer that starts
+     * with the request's code and that [accept] takes; a refusal (`FF`) names its status. [fresh]: sent for this call,
+     * never joined to the same request already asked for. Another watch's answer never completes it.
+     */
+    suspend fun readSetting(
+        request: ByteArray,
+        timeoutMs: Long = org.avmedia.gshockapi.io.LinkRawSettings.READ_TIMEOUT_MS,
+        fresh: Boolean = false,
+        accept: (ByteArray) -> Boolean = { true },
+    ): org.avmedia.gshockapi.io.LinkRawSettings.Reply = link.rawSettings.read(request, timeoutMs, fresh, accept)
+
+    /** Runs [block] holding this watch's lock of settings frame [code], the one its checked writes of that code hold. */
+    suspend fun <T> withSettingLock(code: Int, block: suspend () -> T): T = link.rawSettings.withLock(code, block)
+
     /** A checked change of the bytes [touched] of the settings frame [code] of this watch. */
     suspend fun modifySetting(code: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?): SettingWriteResult =
         link.rawSettings.modifySafe(code, touched, change)
@@ -314,6 +360,13 @@ class WatchApi internal constructor(private val link: WatchLink) {
         link.notifications.onLinkEnded = onLinkEnded
     }
 
+    /**
+     * [onNotificationSignals] that is told the watch: this watch's address when it is known (else its link's key), read
+     * when the signal comes. The app's one handler for every watch, the single-watch link's too.
+     */
+    fun onWatchNotificationSignals(onStart: (watch: String) -> Unit, onLinkEnded: (watch: String) -> Unit) =
+        onNotificationSignals({ onStart(watchId()) }, { onLinkEnded(watchId()) })
+
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
         queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).await()
@@ -349,3 +402,15 @@ class WatchApi internal constructor(private val link: WatchLink) {
         const val TEXT_SPACING_MS = 500L
     }
 }
+
+/** One watch's connection setup at one moment ([WatchApi.connectionSetup]). */
+data class ConnectionSetupState(
+    /** The kind of the last `0x10` answer of this connection; null while it is not known. */
+    val kind: Int?,
+    /** The watch connected by itself (kind 13 or 14). */
+    val automatic: Boolean,
+    /** The setup's own steps wait for the watch's answers. */
+    val running: Boolean,
+    /** The setup of this connection is done. */
+    val done: Boolean,
+)

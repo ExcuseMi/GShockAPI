@@ -125,6 +125,18 @@ class GShockAPI(
     override fun watch(key: String): WatchApi? = links.api(key.uppercase()) ?: links.api(key)
 
     /**
+     * [listener] for each watch's calls: the single-watch link's (one watch at a time, [concurrentWatches] off) at once,
+     * then every link of [links], open now or made later, once each. Where the app gives every watch its workout sink
+     * ([WatchApi.keepWorkouts]), its notification signals ([WatchApi.onWatchNotificationSignals]) and a collector of its
+     * driver events ([WatchApi.events], which end with the link; the single-watch link has none). Close the result to
+     * stop hearing of new links.
+     */
+    fun eachWatch(listener: (WatchApi) -> Unit): AutoCloseable {
+        listener(one)
+        return links.eachLink { listener(it.api) }
+    }
+
+    /**
      * Several watches at once: every watch connects on a link of its own, reached by its address ([watch]). Off: one
      * connection at a time on the single-watch link, as before; the single-watch calls run there only.
      */

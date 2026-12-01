@@ -39,11 +39,14 @@ class LinkIO internal constructor(private val link: WatchLink) {
     /** The MTG-B1000 second-dial sequence on this watch ([MtgB1000TimeIO]). */
     suspend fun setSecondDial() = MtgB1000TimeIO.setSecondDial(link)
 
-    /** An always-connected watch asks the app to run its actions (`0A 02`): told as this watch's event. */
+    /**
+     * An always-connected watch asks the app to run its actions (`0A 02`): told as this watch's event, with its address
+     * (a registry link's key while its address is not set yet).
+     */
     private fun onRunActions(data: String) {
         if (data == "0x0A 02" && link.watchInfo.info.alwaysConnected) {
             timber.log.Timber.i("Run actions triggered by always-connected watch ${link.key}")
-            org.avmedia.gshockapi.ProgressEvents.onNext("RunActions", null, link.watchInfo.address.ifEmpty { null })
+            org.avmedia.gshockapi.ProgressEvents.onNext("RunActions", null, link.watchInfo.address.ifEmpty { if (link.tracked) link.key else null })
         }
     }
 

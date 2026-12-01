@@ -10,6 +10,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import org.avmedia.gshockapi.LinkWatchInfo
@@ -146,7 +149,11 @@ class WatchLink internal constructor(
      * False once this link left its registry ([WatchLinks.close]), and for the single-watch facade's own link, which no
      * registry tracks: a driver on it fails at once.
      */
-    @Volatile internal var tracked: Boolean = true
+    internal var tracked: Boolean
+        get() = trackedState.value
+        set(value) { trackedState.value = value }
+
+    private val trackedState = kotlinx.coroutines.flow.MutableStateFlow(true)
 
     /** This watch as a driver's connection: every driver call on it is a job on this link. */
     @get:androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
@@ -177,14 +184,21 @@ class WatchLink internal constructor(
 
     /**
      * The events of this watch's driver, bound again whenever this watch's model changes. Each watch has its own: a
-     * subscriber names its watch ([WatchApi.events]), never "the current one".
+     * subscriber names its watch ([WatchApi.events]), never "the current one". It never fails for want of a driver: it
+     * ends when this link leaves its registry, and a link no registry tracks (the single-watch one) has none, so it
+     * ends at once. A collector started when the link opens ([WatchLinks.eachLink]) runs as long as the link.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @get:androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
     val events: kotlinx.coroutines.flow.Flow<org.avmedia.gshockapi.driver.WatchEvent> by lazy {
-        state.map { org.avmedia.gshockapi.driver.DataFile.modelName(watchInfo.name) }
+        // The model as the link's state or the watch's name changes (a link opened before its watch is named binds later).
+        val ofModel = kotlinx.coroutines.flow.combine(state, watchInfo.names) { _, name -> org.avmedia.gshockapi.driver.DataFile.modelName(name) }
             .distinctUntilChanged()
-            .flatMapLatest { driver.events }
+            .flatMapLatest { if (tracked) driver.events else kotlinx.coroutines.flow.emptyFlow() }
+        // Unit marks the end: this link is not tracked (any more).
+        kotlinx.coroutines.flow.merge(trackedState.filter { !it }.map { Unit }, ofModel)
+            .takeWhile { it !is Unit }
+            .filterIsInstance<org.avmedia.gshockapi.driver.WatchEvent>()
     }
 
     /** How often this link dropped: what was started before a drop (a text in several chunks) sees that it is on another link now. */
@@ -295,13 +309,32 @@ class WatchLinks(private val scope: CoroutineScope = CoroutineScope(SupervisorJo
     fun open(key: String, gatt: LinkGatt): WatchLink {
         var made = false
         val link = links.computeIfAbsent(key) { made = true; WatchLink(it, gatt, scope) }
-        if (made) runCatching { onOpen?.invoke(link) }
+        if (made) {
+            runCatching { onOpen?.invoke(link) }
+            listeners.forEach { runCatching { it(link) } }
+        }
         link.gatt = gatt
         return link
     }
 
     /** Told of each link made (the app gives it its workout store, keyed by the link's watch). */
     @Volatile var onOpen: ((WatchLink) -> Unit)? = null
+
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<(WatchLink) -> Unit>()
+
+    /**
+     * [listener] for each link: every one open now, then each one made later, once per link (its sinks, its signals, a
+     * collector of its [WatchLink.events], which ends when the link closes). Any number of listeners; close the result
+     * to stop hearing of new links.
+     */
+    fun eachLink(listener: (WatchLink) -> Unit): AutoCloseable {
+        // Added before the links open now are told, so a link made meanwhile is not missed; [seen] tells each link once.
+        val seen = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<WatchLink, Boolean>())
+        val once: (WatchLink) -> Unit = { if (seen.add(it)) listener(it) }
+        listeners += once
+        links.values.forEach { runCatching { once(it) } }
+        return AutoCloseable { listeners.remove(once) }
+    }
 
     operator fun get(key: String): WatchLink? = links[key]
 

@@ -26,6 +26,8 @@ data object WatchInfo {
         val address: String = "",
         val model: WatchModel = WatchModel.GENERIC,
         val info: ModelInfo = ModelInfo(model = WatchModel.GENERIC),
+        /** The faces of this watch ([faceCountFor] its name). */
+        val faceCount: Int = 0,
     )
 
     /** The one link's watch (the single-watch API). New code reads `link.watchInfo`. */
@@ -785,7 +787,7 @@ data object WatchInfo {
         val shortName = deriveShortName(name)
         val model = resolveModel(name)
         val info = resolveModelInfo(model)
-        return State(name = name, shortName = shortName, model = model, info = info)
+        return State(name = name, shortName = shortName, model = model, info = info, faceCount = faceCountFor(name))
     }
 
     // =========================================================================

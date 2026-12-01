@@ -20,8 +20,8 @@ class PublicApiKeyCheckTest {
         "waitForConnection", "isConnected", "isConnectedTo", "teardownConnection", "disconnect", "close", "isBluetoothEnabled",
         "validateBluetoothAddress", "preventReconnection", "associate", "disassociate", "getAssociationsWithNames",
         "getAssociations", "startObservingDevicePresence", "stopObservingDevicePresence", "scan", "stopScan", "startFallbackScan",
-        // Several watches at once: which watches are connected.
-        "connectedWatches",
+        // Several watches at once: which watches are connected; each watch's calls, every one of them (none picked).
+        "connectedWatches", "eachWatch",
     )
 
     private class Fun(val name: String, val annotations: String, val params: String, val body: String)
