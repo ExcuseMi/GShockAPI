@@ -31,11 +31,11 @@ class ProtocolDriversTest {
     private val names = listOf(
         "CASIO GW-B5600", "CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GA-B2100", "CASIO ECB-30", "CASIO ABL-100WE",
         "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100", "CASIO OCW-S400", "CASIO OCW-S7000",
-        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000",
+        "CASIO GBX-H5600", "CASIO DW-H5600", "CASIO GBD-H2000", "CASIO GMW-BZ5000",
     )
 
-    /** The GMW-B5000 family has its data file and code driver ([GmwDriver]). */
-    private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000")
+    /** The GMW-B5000 family has its data file and code driver ([GmwDriver]); the GMW-BZ5000 through its model file. */
+    private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GMW-BZ5000")
 
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {

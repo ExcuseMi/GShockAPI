@@ -24,6 +24,9 @@ object Drivers {
     /** The library's GMW-B5000 family file. */
     const val GMW_FILE = "org/avmedia/gshockapi/driver/gmw.json"
 
+    /** The GMW-BZ5000's model file: the GMW-B5000 family file with this model's differences. */
+    const val GMW_BZ5000_FILE = "org/avmedia/gshockapi/driver/gmw-bz5000.json"
+
     /** The library's H5600 family file, parsed and checked. */
     val h5600File: DataFile by lazy { DataFile.load(resource(H5600_FILE)).getOrThrow() }
 
@@ -31,6 +34,7 @@ object Drivers {
         ModelFiles(ModelFiles.families(listOf(H5600Family(), GmwFamily()))).also { f ->
             f.register(resource(H5600_FILE), fromLibrary = true).getOrThrow()
             f.register(resource(GMW_FILE), fromLibrary = true).getOrThrow()
+            f.register(resource(GMW_BZ5000_FILE), fromLibrary = true).getOrThrow()
             runCatching { Drivers::class.java.classLoader?.let { f.registerClasspath(it) } }
         }
     }

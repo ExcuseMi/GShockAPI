@@ -161,6 +161,9 @@ object Keys {
     @Suppress("UNCHECKED_CAST")
     val REMINDERS: Key<List<org.avmedia.gshockapi.model.Event>> = Key("reminders", List::class.java as Class<List<org.avmedia.gshockapi.model.Event>>)
 
+    /** The font of the time display: standard or classic (the GMW-BZ5000, gmw-bz5000.json). */
+    val FONT = Key.of<String>("face.font")
+
     /** [WatchEvent.Data.kind] of a copy of a watch read ([org.avmedia.gshockapi.io.WatchDataTap.Read]). */
     const val WATCH_DATA = "watch_data"
 }
