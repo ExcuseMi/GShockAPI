@@ -138,6 +138,29 @@ object Keys {
     /** The button that started this connection, as its `IO.WatchButton` name (also [WatchEvent.ButtonPressed] at each connection). */
     val BUTTON = Key.of<String>("connection.button", writable = false)
 
+    // The GMW-B5000 family (gmw.json): its basic settings (0x13), its BLE settings (0x11) and its code keys.
+    /** Date order on the watch: mm_dd or dd_mm. */
+    val DATE_FORMAT = Key.of<String>("time.date_format")
+
+    /** Power saving on (true) or off. */
+    val POWER_SAVING = Key.of<Boolean>("power.saving_mode")
+
+    /** The button tone (the operation sound) on or off. */
+    val BUTTON_TONE = Key.of<Boolean>("sound.button_tone")
+
+    /** The watch's own scheduled time adjustment (it connects to sync the time) on or off. */
+    val TIME_ADJUSTMENT = Key.of<Boolean>("time.adjustment")
+
+    /** The minute of the hour of that scheduled connection, 0 to 59. */
+    val TIME_ADJUSTMENT_MINUTES = Key.of<Int>("time.adjustment_minutes")
+
+    /** The watch's temperature sensor in degrees Celsius (`WatchApi.getWatchTemperature`). */
+    val TEMPERATURE = Key.of<Int>("watch.temperature", writable = false)
+
+    /** The watch's reminders (`WatchApi.getEventsFromWatch`, `WatchApi.setEvents`). */
+    @Suppress("UNCHECKED_CAST")
+    val REMINDERS: Key<List<org.avmedia.gshockapi.model.Event>> = Key("reminders", List::class.java as Class<List<org.avmedia.gshockapi.model.Event>>)
+
     /** [WatchEvent.Data.kind] of a copy of a watch read ([org.avmedia.gshockapi.io.WatchDataTap.Read]). */
     const val WATCH_DATA = "watch_data"
 }

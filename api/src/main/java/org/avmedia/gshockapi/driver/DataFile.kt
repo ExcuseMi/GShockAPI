@@ -67,6 +67,11 @@ data class DataFile(
     val models: List<ModelEntry>,
     val capabilities: Set<String>,
     val settings: Map<String, SettingSpec>,
+    /**
+     * The watch stays connected (true) or connects briefly when it asks (false), from `keeps_connection`; a file
+     * without it: true for the h5600 family only.
+     */
+    val keepsConnection: Boolean = family == "h5600",
 ) {
     fun model(advertisedName: String): ModelEntry? = models.firstOrNull { it.name == modelName(advertisedName) }
 
@@ -125,6 +130,7 @@ data class DataFile(
                 },
                 capabilities = root.strings("capabilities").toSet(),
                 settings = root.getAsJsonArray("settings").map { setting(it.asJsonObject) }.associateBy { it.key },
+                keepsConnection = root.get("keeps_connection")?.asBoolean ?: (root.str("family") == "h5600"),
             )
         }
 
