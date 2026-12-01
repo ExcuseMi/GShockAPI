@@ -62,7 +62,7 @@ class NotificationLinkDropTest {
         assertEquals("the text on the new link is the whole text", text.toList(), sent)
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.any { it.endsWith("notification text: the link dropped between two chunks, the whole text is sent once more") })
-        assertTrue(lines.toString(), lines.any { it.endsWith("notification text sent (50 bytes)") })
+        assertTrue(lines.toString(), lines.any { it.contains("notification text sent (50 bytes)") })
     }
 
     @Test fun aSecondDropDropsTheTextAndSaysSo(): Unit = runBlocking {

@@ -147,6 +147,32 @@ object AppNotificationIOFunctional {
     fun idBytes(id: Int): ByteArray =
         byteArrayOf(id.toByte(), (id shr 8).toByte(), (id shr 16).toByte(), (id shr 24).toByte())
 
+    /** The sizes the GBX-H5600 gives in its 0x3D 30 answer: app name, title and short text 40 bytes, text 250. */
+    val WATCH_LIMITS = listOf("app" to 40, "title" to 40, "short" to 40, "text" to 250)
+
+    /**
+     * What a frame holds, for the log: id, add or delete, alert, type, time and each field's size in bytes, with the
+     * fields over the watch's limits. Never the words. [inverted]: the frame as written (each byte xor 0xFF).
+     */
+    fun describe(inverted: ByteArray): String = runCatching {
+        val b = inverted.map { (it.toInt() xor 0xFF) and 0xFF }
+        val id = b[0] or (b[1] shl 8) or (b[2] shl 16) or (b[3] shl 24)
+        val event = when (b[4]) { 0 -> "add"; 2 -> "delete"; else -> "event ${b[4]}" }
+        val type = NotificationType.entries.firstOrNull { it.value == b[6] }?.name ?: "type ${b[6]}"
+        val time = b.subList(7, 22).map { it.toChar() }.joinToString("")
+        var at = 22
+        val sizes = WATCH_LIMITS.map { (name, _) ->
+            val n = b[at] or (b[at + 1] shl 8)
+            at += 2 + n
+            name to n
+        }
+        val over = sizes.zip(WATCH_LIMITS).filter { (s, l) -> s.second > l.second }.map { it.first.first }
+        "id ${id.toLong() and 0xFFFFFFFFL}, $event, ${if (b[5] == 1) "alert" else "silent (${b[5]})"}, $type, time $time, " +
+            sizes.joinToString(", ") { "${it.first} ${it.second} B" } +
+            (if (over.isEmpty()) "" else "; over the watch's limit: " + over.joinToString()) +
+            (if (at != b.size) "; ${b.size - at} bytes left over" else "")
+    }.getOrElse { "frame not readable (${inverted.size} bytes)" }
+
     fun encodeNotificationPacket(data: AppNotification): ByteArray =
         buildList {
             // Bytes 0-3: the notification id, low byte first (the watch keeps notifications in its list by id; every

@@ -129,8 +129,8 @@ class LinkNotificationSender internal constructor(
             }
             ConnectionKeepAlive.log(
                 when (outcome) {
-                    NotificationSender.Outcome.SENT -> "notification text sent (${buffer.size} bytes)"
-                    NotificationSender.Outcome.HELD_TOO_LONG -> "notification text dropped: the watch did not allow it for ${holdLimitMs / 1000} s"
+                    NotificationSender.Outcome.SENT -> "notification text sent (${buffer.size} bytes): ${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)}"
+                    NotificationSender.Outcome.HELD_TOO_LONG -> "notification text dropped: the watch did not allow it for ${holdLimitMs / 1000} s (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})"
                     NotificationSender.Outcome.WRITE_FAILED -> "notification text dropped: a chunk write failed"
                     NotificationSender.Outcome.EMPTY -> "notification text dropped: empty"
                 },
