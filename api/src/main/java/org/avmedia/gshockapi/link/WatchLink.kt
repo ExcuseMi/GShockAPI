@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import org.avmedia.gshockapi.LinkWatchInfo
@@ -59,7 +60,7 @@ interface LinkGatt : WatchTransport {
 class WatchLink internal constructor(
     val key: String,
     gatt: LinkGatt,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     initial: LinkState = LinkState.DISCONNECTED,
 ) {
     @Volatile var gatt: LinkGatt = gatt
@@ -171,7 +172,14 @@ class WatchLink internal constructor(
      * the settle of the jobs before it ([JobSpec.COMMAND_SETTLE_MS] after a command, [JobSpec.TRANSFER_SETTLE_MS] after a
      * LifeLog or workout read), and its own end keeps the next quiet transfer waiting [JobSpec.TRANSFER_SETTLE_MS].
      */
-    fun <T> transfer(name: String, deadlineMs: Long, quiet: Boolean = false, block: suspend JobScope.() -> T): Deferred<JobOutcome<T>> =
+    fun <T> transfer(name: String, deadlineMs: Long, quiet: Boolean = false, block: suspend JobScope.() -> T): Deferred<JobOutcome<T>> {
+        // Several watches: one transfer over all links at a time ([TransferGate]); with one watch it starts at once.
+        if (!org.avmedia.gshockapi.io.TransferGate.active()) return submitTransfer(name, deadlineMs, quiet, block)
+        val what = "$name of ${watchInfo.name.ifBlank { key }} ($key)"
+        return scope.async { org.avmedia.gshockapi.io.TransferGate.run(what) { submitTransfer(name, deadlineMs, quiet, block).await() } }
+    }
+
+    private fun <T> submitTransfer(name: String, deadlineMs: Long, quiet: Boolean, block: suspend JobScope.() -> T): Deferred<JobOutcome<T>> =
         submit(
             JobSpec(
                 name, TRANSFERS, JobPriority.BACKGROUND, deadlineMs, OnDisconnect.CANCEL,

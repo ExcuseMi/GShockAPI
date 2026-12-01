@@ -116,7 +116,10 @@ object Connection {
     private class Other(val manager: IGShockManager, val link: org.avmedia.gshockapi.link.WatchLink)
 
     /** The watches beyond the first, by address (upper case). */
-    private val others = ConcurrentHashMap<String, Other>()
+    private val others = ConcurrentHashMap<String, Other>().also { o ->
+        // One long transfer over all links at a time while a second watch has a link.
+        org.avmedia.gshockapi.io.TransferGate.active = { o.isNotEmpty() }
+    }
 
     private fun key(address: String) = address.uppercase()
 
