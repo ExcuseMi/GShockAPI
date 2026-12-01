@@ -91,6 +91,7 @@ class ProtocolDriver(override val id: String, private val protocol: WatchProtoco
                 ProtocolDriver("oceanus", OceanusProtocol),
                 ProtocolDriver("mip", MipProtocol),
                 ProtocolDriver("analogue", AnalogueProtocol),
+                // The GENERIC names (and here the GMW-BZ5000, another branch's): every other StandardProtocol model has its data file (gmw, standard, ecb, abl).
                 ProtocolDriver("standard", StandardProtocol),
             )
         }

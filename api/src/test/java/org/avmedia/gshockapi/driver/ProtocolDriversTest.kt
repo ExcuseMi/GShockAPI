@@ -40,7 +40,7 @@ class ProtocolDriversTest {
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
-            val expected = if (name in GMW) "gmw" else if (name in EcbDriverTest.NAMES) "ecb" else when (protocol) {
+            val expected = if (name in GMW) "gmw" else if (name in EcbDriverTest.NAMES) "ecb" else if (name in AblDriverTest.NAMES) "abl" else when (protocol) {
                 OceanusProtocol -> "oceanus"
                 MipProtocol -> "mip"
                 AnalogueProtocol -> "analogue"
@@ -50,7 +50,7 @@ class ProtocolDriversTest {
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
         // At least one model of each family is in the list.
-        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw", "ecb"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
+        assertEquals(setOf("oceanus", "mip", "analogue", "standard", "h5600", "gmw", "ecb", "abl"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
         // Only exact names of the table: an unknown or partial name has no driver.
         for (name in listOf("CASIO GW-B5600X", "GW-B56", "CASIO ", "", "Pixel Watch")) assertNull(name, Drivers.driverFor(name))
         // A protocol driver is no data file: no frame settings, nothing for the data-file questions.
@@ -85,5 +85,41 @@ class ProtocolDriversTest {
         assertTrue(bound.set(Keys.BUTTON, "LOWER_RIGHT") is DriverResult.Unsupported)
         assertTrue(bound.get(Keys.TIME) is DriverResult.Unsupported)
         assertEquals(0, watch.asked)
+    }
+
+    /**
+     * Every model of the table on StandardProtocol has its data file (gmw, standard, ecb or abl) and its listed names
+     * are exactly those; the Standard protocol driver serves only GENERIC names; the other protocols keep theirs. The
+     * GMW-BZ5000 (no protocol in its table entry, so StandardProtocol here) is another branch's driver and stays as it is.
+     */
+    @Test fun everyStandardModelHasItsFileAndTheStandardProtocolDriverServesOnlyGeneric() {
+        val files = mapOf(
+            "gmw" to GmwMoreModelsDriverTest.NAMES, "standard" to StandardDriverTest.NAMES,
+            "ecb" to EcbDriverTest.NAMES, "abl" to AblDriverTest.NAMES,
+        )
+        val outOfScope = setOf(WatchInfo.WatchModel.GENERIC, WatchInfo.WatchModel.GMW_BZ5000)
+        val listed = files.values.flatten()
+        assertEquals("a name in two files", listed.size, listed.toSet().size)
+        val standardModels = StandardGolden.tableNames.map { "CASIO $it" }.filter {
+            WatchInfo.resolvedFor(it).second === org.avmedia.gshockapi.protocols.StandardProtocol && WatchInfo.resolvedFor(it).first !in outOfScope
+        }
+        assertEquals(standardModels.toSet(), listed.toSet())
+        val standardProtocol = ProtocolDriver.BUILT_IN.single { it.id == "standard" }
+        var generic = 0
+        for (name in StandardGolden.tableNames.map { "CASIO $it" }) {
+            val (model, protocol) = WatchInfo.resolvedFor(name)
+            val d = Drivers.driverFor(name)
+            when {
+                protocol !== org.avmedia.gshockapi.protocols.StandardProtocol -> assertTrue(name, d !is GmwDriver)
+                model == WatchInfo.WatchModel.GENERIC -> assertTrue(name, d === standardProtocol).also { generic++ }
+                model == WatchInfo.WatchModel.GMW_BZ5000 -> assertTrue(name, d !is GmwDriver)
+                else -> {
+                    assertTrue(name, d is GmwDriver)
+                    assertTrue(name, name in files.getValue(d!!.id))
+                }
+            }
+            if (d === standardProtocol) assertTrue(name, model in outOfScope)
+        }
+        assertTrue(generic > 0)
     }
 }
