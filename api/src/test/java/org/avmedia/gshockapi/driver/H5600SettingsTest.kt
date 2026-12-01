@@ -113,6 +113,8 @@ class H5600SettingsTest {
         Oracle(Keys.LENGTH_UNIT, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.unit?.let { if (it == LengthUnit.MILES) "miles" else "km" } },
             { f, v -> BasicHealthFieldsCodec.withUnit(f, if (v == "miles") LengthUnit.MILES else LengthUnit.KM) }, basics, listOf("km", "miles")),
         Oracle(Keys.STEP_REMINDER, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.stepReminder }, { f, v -> BasicHealthFieldsCodec.withStepReminder(f, v as Boolean) }, basics, listOf(true, false)),
+        Oracle(Keys.HOURLY_SIGNAL, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x20 != 0 } },
+            { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x20 else f[12].toInt() and 0x20.inv()).toByte() } } }, basics, listOf(true, false)),
         Oracle(Keys.NIGHT_START, BasicHealthFieldsCodec.NIGHT_BYTES, { f -> t(BasicHealthFieldsCodec.parse(f)?.nightStart) },
             { f, v -> BasicHealthFieldsCodec.parse(f)?.let { BasicHealthFieldsCodec.withNightWindow(f, time(v), it.nightEnd) } }, basics, times),
         Oracle(Keys.NIGHT_END, BasicHealthFieldsCodec.NIGHT_BYTES, { f -> t(BasicHealthFieldsCodec.parse(f)?.nightEnd) },
@@ -277,6 +279,22 @@ class H5600SettingsTest {
         assertTrue(bound.set(Keys.FACE, 4) is DriverResult.Unsupported) // a DW-H5600 has 3 faces
     }
 
+    /** The hourly signal is bit 5 of the flags byte of 0x13; the unit, the step reminder and the night window stay. */
+    @Test fun theHourlySignalChangesOnlyItsBit() {
+        val s = driver.frameSetting(Keys.HOURLY_SIGNAL.id)!!
+        // As the GBX-H5600 sent it on 1 Dec 2026: signal off, night 22:00 to 09:30.
+        val f = frame(0x13, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0b0000_0011, 0x16, 0, 0x09, 0x1E)
+        assertEquals(false, s.decode(f))
+        val on = s.encode(f, true)!!
+        assertEquals(0b0010_0011, on[12].toInt())
+        for (i in f.indices) if (i != 12) assertEquals("byte $i", f[i], on[i])
+        assertEquals(true, s.decode(on))
+        assertEquals(true, driver.frameSetting(Keys.STEP_REMINDER.id)!!.decode(on))
+        assertEquals("miles", driver.frameSetting(Keys.LENGTH_UNIT.id)!!.decode(on))
+        assertEquals(TimeOfDay(22, 0), driver.frameSetting(Keys.NIGHT_START.id)!!.decode(on))
+        assertArrayEquals(f, s.encode(on, false))
+    }
+
     /** The alarm slots: each frame from its own read, only the slots' fields and fixed byte change, as the old writer where nothing else is set. */
     @Test fun alarmsAreWrittenPerFrameFromAFreshRead() = runTest {
         val unknown = frame(0x16, 0x48, 0x40, 8, 0, 0x01, 0x40, 9, 15, 0x00, 0x40, 10, 30)
@@ -284,9 +302,10 @@ class H5600SettingsTest {
         val bound = DriverEngine(DriverRegistry(listOf(driver), discovered = { emptyList() })).bind(watch)
         assertEquals(DriverResult.Ok(listOf(AlarmSlot(6, 0, false), AlarmSlot(8, 0, true), AlarmSlot(9, 15, false), AlarmSlot(10, 30, false))), bound.get(Keys.ALARMS))
         val slots = listOf(AlarmSlot(7, 30, true, oneTime = true), AlarmSlot(8, 0, true, oneTime = true), AlarmSlot(9, 15, false, oneTime = true), AlarmSlot(10, 45, true, hourlyChime = true))
+        // The hourly signal is not an alarm field in this family (0x13 holds it): a slot that asks for it writes no bit for it.
         assertEquals(DriverResult.Ok(Unit), bound.set(Keys.ALARMS, slots))
         // As the old writer: no "one time" on the first alarm or on one that is off.
-        val old = listOf(Alarm(7, 30, true), Alarm(8, 0, true, oneTime = true), Alarm(9, 15, false), Alarm(10, 45, true, hasHourlyChime = true))
+        val old = listOf(Alarm(7, 30, true), Alarm(8, 0, true, oneTime = true), Alarm(9, 15, false), Alarm(10, 45, true))
         assertArrayEquals(AlarmsIO.fromJsonAlarmFirstAlarm(JSONObject(Gson().toJson(old[0]))), watch.frames[0x15])
         val oldRest = AlarmsIO.fromJsonAlarmSecondaryAlarms(JSONArray().also { a -> old.forEach { a.put(JSONObject(Gson().toJson(it))) } })
         // The bits the old writer does not know (0x08 of alarm 2, 0x01 of alarm 3) stay as the watch had them.

@@ -31,7 +31,7 @@
     }
   },
   "capabilities": [
-    "light.auto_light", "light.duration", "time.format", "time.weekday_language", "units.length", "steps.reminder", "steps.goal", "sleep.night_start",
+    "light.auto_light", "light.duration", "time.format", "time.weekday_language", "units.length", "steps.reminder", "sound.hourly_signal", "steps.goal", "sleep.night_start",
     "sleep.night_end", "sleep.bedtime", "sleep.wake_up", "hr.measurement", "hr.max", "hr.resting",
     "fitness.vo2max", "fitness.training_background", "profile.height_cm", "profile.weight_kg", "profile.birth_date", "profile.sex",
     "sound.mode", "notifications.sound", "notifications.vibration", "notifications.pattern", "notifications.language", "notifications.off_at_night",
@@ -72,6 +72,8 @@
       "note": "Written over a nibble this file does not know (as the light codec does): only the nibble's own bits change." },
     { "key": "units.length", "type": "choice", "code": "0x13", "byte": 12, "mask": "0x01", "min_length": 17, "values": {"km": 0, "miles": 1}, "valid_with": ["sleep.night_start", "sleep.night_end"] },
     { "key": "steps.reminder", "type": "bool", "code": "0x13", "byte": 12, "mask": "0x02", "min_length": 17, "valid_with": ["sleep.night_start", "sleep.night_end"] },
+    { "key": "sound.hourly_signal", "type": "bool", "code": "0x13", "byte": 12, "mask": "0x20", "min_length": 17, "valid_with": ["sleep.night_start", "sleep.night_end"], "verified": false,
+      "note": "The hourly signal (a beep on the hour): bit 5 of the byte that holds the length unit and the step reminder. The family keeps it here, not in the first alarm (bit 0x80 of 0x15 is confirmed but reads back as 0 on the GBX-H5600). Not yet tried on the watch." },
     { "key": "sleep.night_start", "type": "time", "code": "0x13", "byte": 13, "min_length": 17, "valid_with": ["sleep.night_end"],
       "note": "The window the watch reads sleep in. Written alone; the end stays as it is, and must be readable." },
     { "key": "sleep.night_end", "type": "time", "code": "0x13", "byte": 15, "min_length": 17, "valid_with": ["sleep.night_start"] },
@@ -133,12 +135,6 @@
           "type": "bool",
           "byte": 0,
           "mask": "0x20"
-        },
-        {
-          "name": "hourly_chime",
-          "type": "bool",
-          "byte": 0,
-          "mask": "0x80"
         },
         {
           "name": "hour",

@@ -42,6 +42,8 @@ object Keys {
     val WEEKDAY_LANGUAGE = Key.of<String>("time.weekday_language")
     val LENGTH_UNIT = Key.of<String>("units.length")
     val STEP_REMINDER = Key.of<Boolean>("steps.reminder")
+    /** The hourly signal: a beep on the hour. Where the watch keeps it in its settings, not in an alarm slot. */
+    val HOURLY_SIGNAL = Key.of<Boolean>("sound.hourly_signal")
     val STEP_GOAL = Key.of<Int>("steps.goal")
     val HR_MEASUREMENT = Key.of<String>("hr.measurement")
     val SOUND_MODE = Key.of<String>("sound.mode")
