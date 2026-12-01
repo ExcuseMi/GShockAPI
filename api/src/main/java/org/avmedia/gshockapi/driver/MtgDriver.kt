@@ -6,9 +6,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import org.avmedia.gshockapi.WatchApi
 import org.avmedia.gshockapi.WatchInfo
 import org.avmedia.gshockapi.link.LinkState
+import org.avmedia.gshockapi.model.Alarm
 import org.avmedia.gshockapi.model.Event
+import org.avmedia.gshockapi.model.Settings
+import timber.log.Timber
 
 /**
  * The AnalogueProtocol family (MTG-B1000, MTG-B3000, MTG-B3100): the data file ([file], `mtg.json` in the library's
@@ -18,9 +22,33 @@ import org.avmedia.gshockapi.model.Event
  * cities and DST states per model (the model table's), and the parts that hand over to today's code on the link (the
  * time sync with its second dial, the time reads, reminders, battery level and temperature). These watches do not keep
  * the connection ([DataFile.keepsConnection] false).
+ *
+ * An MTG may wrap its answers in a 0x28 envelope; the raw reader takes them out of it by AnalogueProtocol's own rule
+ * ([org.avmedia.gshockapi.io.LinkRawSettings.unwrapEnvelope]). Should a settings or alarm read still get no answer, the
+ * key goes to today's code path ([Legacy]) instead of failing, with a log line, so no MTG does worse than before.
  */
 @RequiresApi(Build.VERSION_CODES.O)
-class MtgDriver(file: DataFile) : DataDriver(file) {
+class MtgDriver(
+    file: DataFile,
+    /** Today's code path for the settings and the alarm, the fallback when a frame read gets no answer; null off the link. */
+    private val legacyOf: (WatchConnection) -> Legacy? = { (it as? LinkConnection)?.api?.let(::ApiLegacy) },
+) : DataDriver(file) {
+    /** Today's calls for the settings (0x13 with 0x11) and the alarms, as the app made them before this driver. */
+    interface Legacy {
+        suspend fun getSettings(): Settings
+        fun setSettings(settings: Settings)
+        suspend fun getAlarms(): List<Alarm>
+        fun setAlarms(alarms: List<Alarm>)
+    }
+
+    @Suppress("DEPRECATION")
+    private class ApiLegacy(private val api: WatchApi) : Legacy {
+        override suspend fun getSettings(): Settings = api.getSettings()
+        override fun setSettings(settings: Settings) = api.setSettings(settings)
+        override suspend fun getAlarms(): List<Alarm> = api.getAlarms()
+        override fun setAlarms(alarms: List<Alarm>) = api.setAlarms(ArrayList(alarms))
+    }
+
     override fun frameSetting(key: String): FrameSetting? = if (key == GmwDriver.ButtonTone.key) GmwDriver.ButtonTone else super.frameSetting(key)
 
     /** A world city or DST state the model's time code never reads or writes (its count in the model table). */
@@ -55,9 +83,43 @@ class MtgDriver(file: DataFile) : DataDriver(file) {
                     @Suppress("UNCHECKED_CAST")
                     DriverResult.Ok(asRead(r.value as List<AlarmSlot>) as T)
                 }
-                else -> r
+                else -> fallbackGet(conn, key, r)
             }
-            else -> super.get(conn, key)
+            else -> fallbackGet(conn, key, super.get(conn, key))
+        }
+    }
+
+    private fun noAnswer(r: DriverResult<*>) = r is DriverResult.Failed && r.message.startsWith(NO_ANSWER_START)
+
+    /**
+     * A frame read that got no answer (an answer the raw reader still did not take): the key on today's code path,
+     * whose dispatcher reads its frames as it always did. Any other result stays as it is.
+     */
+    private suspend fun <T : Any> fallbackGet(conn: WatchConnection, key: Key<T>, r: DriverResult<T>): DriverResult<T> {
+        if (!noAnswer(r) || !hasLegacy(key)) return r
+        val legacy = legacyOf(conn) ?: return r
+        Timber.w("MtgDriver: ${key.id} read got no answer on ${conn.name}, read with today's code path")
+        return LinkKeys.code(key) {
+            if (key == Keys.ALARMS) {
+                legacy.getAlarms().take(file.settings.getValue(Keys.ALARMS.id).frames.sumOf { it.count })
+                    .map { AlarmSlot(it.hour, it.minute, it.enabled, it.oneTime, it.hasHourlyChime) }
+            } else {
+                valueOf(key, legacy.getSettings()) ?: error("today's code has no ${key.id}")
+            }
+        }
+    }
+
+    private suspend fun fallbackSet(conn: WatchConnection, key: Key<*>, value: Any, r: DriverResult<Unit>): DriverResult<Unit> {
+        if (!noAnswer(r) || !hasLegacy(key)) return r
+        val legacy = legacyOf(conn) ?: return r
+        Timber.w("MtgDriver: ${key.id} write got no answer to its read on ${conn.name}, written with today's code path")
+        return LinkKeys.code(key) {
+            if (key == Keys.ALARMS) {
+                @Suppress("UNCHECKED_CAST")
+                legacy.setAlarms((value as List<AlarmSlot>).map { Alarm(it.hour, it.minute, it.enabled, it.hourlyChime, it.oneTime) })
+            } else {
+                legacy.setSettings(withValue(key, legacy.getSettings(), value) ?: error("today's code cannot write ${key.id} = $value"))
+            }
         }
     }
 
@@ -69,7 +131,9 @@ class MtgDriver(file: DataFile) : DataDriver(file) {
             // The data file's record, from a fresh read, with the old writer's "one time" rule.
             Keys.ALARMS -> {
                 @Suppress("UNCHECKED_CAST")
-                super.set(conn, key, H5600Driver.asWritten(value as List<AlarmSlot>) as T)
+                val written = H5600Driver.asWritten(value as List<AlarmSlot>)
+                @Suppress("UNCHECKED_CAST")
+                fallbackSet(conn, key, written, super.set(conn, key, written as T))
             }
             // Today's reminder writer (titles 0x30, times 0x31), not waited for, as today.
             Keys.REMINDERS -> {
@@ -77,7 +141,7 @@ class MtgDriver(file: DataFile) : DataDriver(file) {
                 @Suppress("UNCHECKED_CAST")
                 LinkKeys.code(key) { api.setEvents(ArrayList(value as List<Event>)) }
             }
-            else -> super.set(conn, key, value)
+            else -> fallbackSet(conn, key, value, super.set(conn, key, value))
         }
     }
 
@@ -88,6 +152,46 @@ class MtgDriver(file: DataFile) : DataDriver(file) {
     }
 
     companion object {
+        /** How [DataDriver.NO_ANSWER] and the checked writer's "The watch did not answer. Nothing was changed." start. */
+        private const val NO_ANSWER_START = "The watch did not answer"
+
+        private val LANGUAGES = listOf("English", "Spanish", "French", "German", "Italian", "Russian")
+
+        private val SETTINGS_KEYS = setOf(
+            Keys.TIME_FORMAT, Keys.POWER_SAVING, Keys.AUTO_LIGHT, Keys.BUTTON_TONE, Keys.LIGHT_DURATION, Keys.DATE_FORMAT,
+            Keys.WEEKDAY_LANGUAGE, Keys.TIME_ADJUSTMENT, Keys.TIME_ADJUSTMENT_MINUTES,
+        )
+
+        private fun hasLegacy(key: Key<*>) = key == Keys.ALARMS || key in SETTINGS_KEYS
+
+        /** [key] in today's Settings, as the old decoder put it there. */
+        fun valueOf(key: Key<*>, s: Settings): Any? = when (key) {
+            Keys.TIME_FORMAT -> s.timeFormat
+            Keys.POWER_SAVING -> s.powerSavingMode
+            Keys.AUTO_LIGHT -> s.autoLight
+            Keys.BUTTON_TONE -> s.buttonTone
+            Keys.LIGHT_DURATION -> if (s.lightDuration == "4s") "long" else "short"
+            Keys.DATE_FORMAT -> if (s.dateFormat == "DD:MM") "dd_mm" else "mm_dd"
+            Keys.WEEKDAY_LANGUAGE -> s.language.lowercase()
+            Keys.TIME_ADJUSTMENT -> s.timeAdjustment
+            Keys.TIME_ADJUSTMENT_MINUTES -> s.adjustmentTimeMinutes
+            else -> null
+        }
+
+        /** Today's Settings with [value] for [key], as the old encoder takes it; null for a value it does not have. */
+        fun withValue(key: Key<*>, s: Settings, value: Any): Settings? = when (key) {
+            Keys.TIME_FORMAT -> (value as? String)?.takeIf { it == "12h" || it == "24h" }?.let { s.copy(timeFormat = it) }
+            Keys.POWER_SAVING -> (value as? Boolean)?.let { s.copy(powerSavingMode = it) }
+            Keys.AUTO_LIGHT -> (value as? Boolean)?.let { s.copy(autoLight = it) }
+            Keys.BUTTON_TONE -> (value as? Boolean)?.let { s.copy(buttonTone = it) }
+            Keys.LIGHT_DURATION -> when (value) { "long" -> s.copy(lightDuration = "4s"); "short" -> s.copy(lightDuration = "2s"); else -> null }
+            Keys.DATE_FORMAT -> when (value) { "dd_mm" -> s.copy(dateFormat = "DD:MM"); "mm_dd" -> s.copy(dateFormat = "MM:DD"); else -> null }
+            Keys.WEEKDAY_LANGUAGE -> LANGUAGES.firstOrNull { it.lowercase() == value }?.let { s.copy(language = it) }
+            Keys.TIME_ADJUSTMENT -> (value as? Boolean)?.let { s.copy(timeAdjustment = it) }
+            Keys.TIME_ADJUSTMENT_MINUTES -> (value as? Int)?.takeIf { it in 0..59 }?.let { s.copy(adjustmentTimeMinutes = it) }
+            else -> null
+        }
+
         /** The DST states today's time code reads, in order: the first `dstCount` of them. */
         val DST_STATES = listOf(0, 2, 4)
 

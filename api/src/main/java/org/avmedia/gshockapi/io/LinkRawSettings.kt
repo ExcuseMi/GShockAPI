@@ -11,6 +11,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.link.JobOutcome
 import org.avmedia.gshockapi.link.WatchLink
+import org.avmedia.gshockapi.protocols.AnalogueProtocol
+import org.avmedia.gshockapi.protocols.WatchProtocol
 import org.avmedia.gshockapi.utils.Utils
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
@@ -99,6 +101,22 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         const val READ_TIMEOUT_MS = 10_000L
 
         private const val LOG_BYTES = 8
+
+        /** The codes the MTG family's driver reads, whose answers an MTG may wrap in a 0x28 envelope. */
+        val ENVELOPED_CODES: Set<Int> = setOf(0x11, 0x13, 0x15)
+
+        /**
+         * The answer [data] to a read of [code], taken out of its 0x28 envelope by [protocol]'s own rule, the one its
+         * dispatcher applies ([WatchProtocol.extractKey], [WatchProtocol.unwrapPayload]): `28 00 x code ...` or
+         * `28 01 x y code ...`. Only for AnalogueProtocol (the MTG family) and [ENVELOPED_CODES]; null for anything
+         * else, which is then taken as it came.
+         */
+        fun unwrapEnvelope(protocol: WatchProtocol, data: String, code: Int): IntArray? {
+            if (protocol !== AnalogueProtocol || code !in ENVELOPED_CODES) return null
+            val ints = runCatching { Utils.toIntArray(data) }.getOrNull() ?: return null
+            if (ints.firstOrNull() != 0x28 || protocol.extractKey(data) != code) return null
+            return runCatching { Utils.toIntArray(protocol.unwrapPayload(data, code)).toIntArray() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
 
         /** What a read of [code] sends: the code alone, except 0x3D, which is read as `3D 30` and never bare. */
         fun requestFor(code: Int): ByteArray = if (code == 0x3D) byteArrayOf(0x3D, 0x30) else byteArrayOf(code.toByte())
@@ -251,7 +269,10 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
      */
     fun offer(data: String): Boolean {
         val pending = synchronized(lock) { current } ?: return false
-        val ints = runCatching { Utils.toIntArray(data).toIntArray() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
+        val wire = runCatching { Utils.toIntArray(data).toIntArray() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
+        val ints = unwrapEnvelope(watchLink.watchInfo.info.protocol, data, pending.code)
+            ?.also { ConnectionKeepAlive.log("read 0x%02X: 0x28 envelope unwrapped by the AnalogueProtocol rule".format(pending.code)) }
+            ?: wire
         if (ints[0] != pending.code && !refuses(ints, pending.code)) return false
         // Every answer that arrives while a read waits is logged (first bytes only), so a refused or lost answer can be seen.
         ConnectionKeepAlive.log("read 0x%02X rx %s".format(pending.code, ints.take(LOG_BYTES).toIntArray().toHex()))

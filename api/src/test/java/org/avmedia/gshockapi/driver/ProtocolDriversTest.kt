@@ -6,9 +6,7 @@ import kotlinx.coroutines.test.runTest
 import org.avmedia.gshockapi.WatchInfo
 import org.avmedia.gshockapi.io.SettingWriteResult
 import org.avmedia.gshockapi.link.LinkState
-import org.avmedia.gshockapi.protocols.AnalogueProtocol
 import org.avmedia.gshockapi.protocols.MipProtocol
-import org.avmedia.gshockapi.protocols.OceanusProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,24 +35,24 @@ class ProtocolDriversTest {
     /** The GMW-B5000 family has its data file and code driver ([GmwDriver]), the GW-B5600 too. */
     private val GMW = setOf("CASIO GMW-B5000", "CASIO MRG-B5000", "CASIO GW-B5600", "CASIO GW-B5600#")
 
-    /** The AnalogueProtocol models have their data file and code driver ([MtgDriver]): the analogue ProtocolDriver serves none. */
+    /** The AnalogueProtocol models have their data file and code driver ([MtgDriver]): no ProtocolDriver for them any more. */
     private val MTG = setOf("CASIO MTG-B1000", "CASIO MTG-B3000", "CASIO MTG-B3100")
 
-    /** The OceanusProtocol models have their data file and code driver ([OcwDriver]): the oceanus ProtocolDriver serves none. */
+    /** The OceanusProtocol models have their data file and code driver ([OcwDriver]): no ProtocolDriver for them any more. */
     private val OCW = setOf("CASIO OCW-S400", "CASIO OCW-S7000")
 
     @Test fun eachKnownModelGoesToTheDriverOfItsProtocol() {
         for (name in names) {
             val protocol = WatchInfo.resolvedFor(name).second
             val expected = if (name in GMW) "gmw" else if (name in MTG) "mtg" else if (name in OCW) "ocw" else when (protocol) {
-                OceanusProtocol -> "oceanus"
                 MipProtocol -> "mip"
-                AnalogueProtocol -> "analogue"
                 org.avmedia.gshockapi.protocols.H5600Protocol -> "h5600"
                 else -> "standard"
             }
             assertEquals(name, expected, Drivers.driverFor(name)?.id)
         }
+        // No protocol driver for the AnalogueProtocol and OceanusProtocol families any more: their data files serve them.
+        assertEquals(listOf("mip", "standard"), ProtocolDriver.BUILT_IN.map { it.id })
         // At least one model of each family is in the list.
         assertEquals(setOf("ocw", "mip", "mtg", "standard", "h5600", "gmw"), names.mapNotNull { Drivers.driverFor(it)?.id }.toSet())
         // Only exact names of the table: an unknown or partial name has no driver.
