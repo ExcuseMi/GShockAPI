@@ -221,4 +221,15 @@ class H5600HealthDecoderTest {
         assertEquals("LifeLog sections: none; 0x28 b8=-- b9=--", H5600HealthDecoder.sectionsLine(emptyList(), null))
         assertEquals("LifeLog sections: 65 72; 0x28 b8=01 b9=--", H5600HealthDecoder.sectionsLine(listOf(0x72, 0x65).sorted(), byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)))
     }
+
+    /** The header's steps are a u32 at 14: a day above 65535 steps keeps its count. */
+    @Test
+    fun headerStepsAboveSixtyFiveThousandAreReadAsU32() {
+        val steps = 70_123 // 0x000111EB: low half 0x11EB, high half 0x0001
+        val head = header(steps = steps and 0xFFFF, energy = 900, stepsTail = le16(steps shr 16))
+        val data = H5600HealthDecoder.decode(notifications(head), emptyMap(), zone)
+        assertNotNull(data)
+        assertEquals(70_123, data!!.currentDaySteps)
+        assertTrue(data.warnings.none { it.contains("not reported") })
+    }
 }

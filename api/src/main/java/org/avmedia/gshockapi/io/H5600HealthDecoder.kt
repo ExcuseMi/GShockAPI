@@ -30,8 +30,8 @@ import java.time.ZoneOffset
  *   several notifications, so a checksum is not at the end of a notification. Prefix and checksums are removed (see
  *   [lifeLogStream]), then every byte is XOR'd with 0xFF.
  * - The stream begins with a 20-byte header: magic `00 0F 00 00 00`, then the UTC time
- *   (year-2000, month, day, hour, minute), the payload length, the day's steps (u16 at 14,
- *   valid only when bytes 16-17 are zero) and the energy of the day so far (u16 at 18, kcal).
+ *   (year-2000, month, day, hour, minute), the payload length, the day's steps (u32 at 14, not
+ *   reported above [MAX_DAY_STEPS]) and the energy of the day so far (u16 at 18, kcal).
  * - Frames follow. Each frame is a type byte, a 4-byte LE length and a body. A frame is found by
  *   searching for its exact header, which uses the length announced for it.
  * - 5-minute step and energy slots (frames 0x50 and 0x51) are 4-byte records: u16 value, u16 flag.
@@ -140,8 +140,9 @@ object H5600HealthDecoder {
             }.getOrNull() ?: return null
         val localTime = utcTime.atZoneSameInstant(zone).toLocalDateTime()
 
-        val steps = buffer.getShort(14).toInt() and 0xFFFF
-        val stepsReadable = stream[16] == 0.toByte() && stream[17] == 0.toByte() && steps <= MAX_DAY_STEPS
+        // Bytes 14 to 17: the day's steps, u32 little-endian (a u16 with zero high bytes was read before; same value below 65536).
+        val steps = buffer.getInt(14).toLong() and 0xFFFF_FFFFL
+        val stepsReadable = steps <= MAX_DAY_STEPS
         val energyRaw = buffer.getShort(18).toInt() and 0xFFFF
 
         val spans = locateFrames(stream, announcedLengths)
@@ -227,7 +228,7 @@ object H5600HealthDecoder {
             dayOfMonth = localTime.dayOfMonth,
             hourlySteps = hourly.toList(),
             dailyHistory = emptyList(),
-            currentDaySteps = if (stepsReadable) steps else null,
+            currentDaySteps = if (stepsReadable) steps.toInt() else null,
             hourlyByHour = hourly.toList(),
             hourlyIntervals = intervals,
             raw = stream,
