@@ -30,14 +30,16 @@ import org.junit.rules.Timeout
  * A watch that is ready at once and then stops in the middle of the stream. [confirmHeader]: it sends the header block
  * (1234 steps), confirms it (`07 2E 00`), announces the next block, sends one fragment of it and goes silent. Otherwise
  * it goes silent after the first fragment of the header, before any confirm. [damaged]: one header byte is changed on the
- * way (its checksum no longer matches).
+ * way (its checksum no longer matches). [notReady]: the answers to the first polls, before `00 00 00` (ready).
  */
 private class StallingWatch(
     private val confirmHeader: Boolean,
     private val damaged: Boolean = false,
+    private val notReady: List<List<Int>> = emptyList(),
 ) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val starts = AtomicInteger()
+    val polls = AtomicInteger()
     @Volatile private var sixSeen = 0
 
     private fun later(block: () -> Unit) {
@@ -95,7 +97,10 @@ private class StallingWatch(
                 f[0] == 0x00 && f[1] == 0x2E && f[2] == 0x50 -> later { convoy(listOf(0x05) + List(19) { 0xAA }) }
             }
             WatchChannel.CONVOY -> when {
-                f.size == 3 && f.all { it == 0 } -> later { convoy(listOf(0, 0, 0)) }
+                f.size == 3 && f.all { it == 0 } -> {
+                    val n = polls.getAndIncrement()
+                    later { convoy(notReady.getOrNull(n) ?: listOf(0, 0, 0)) }
+                }
                 f[0] == 0x04 -> later { convoy(listOf(0x04, 0x00)) }
                 f[0] == 0x06 -> { sixSeen++; later { convoy(listOf(0x06, 0xFA, 0, 2, 0, 0, 0, 0, 0)) } }
             }
@@ -200,5 +205,39 @@ class LifeLogStallTest {
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read failed: LifeLog chunk 1 checksum mismatch; nothing of this read is kept") })
         assertTrue(lines.toString(), lines.none { it.contains("LifeLog read stopped early") })
         assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch"))
+    }
+
+    /** Reason 1 (battery low) and 2 (too cold) in a poll answer end the read at once, without a further poll or attempt. */
+    @Test fun batteryLowOrTooColdEndsTheReadAtOnce() = runBlocking {
+        for ((reason, why) in listOf(1 to "the watch battery is too low", 2 to "the watch is too cold")) {
+            TestLog.clear()
+            val watch = StallingWatch(confirmHeader = true, notReady = listOf(listOf(0, 1, reason)))
+            WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
+            val started = System.currentTimeMillis()
+            val data = withTimeout(30_000) { H5600HealthIO.request(peek = true) }
+            val seconds = (System.currentTimeMillis() - started) / 1000.0
+            val lines = TestLog.recentEvents()
+            assertNull(data.h5600)
+            assertEquals("one poll: $lines", 1, watch.polls.get())
+            assertEquals("one attempt: $lines", 1, lines.count { it.contains("LifeLog read starts") })
+            assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read ended: $why for the LifeLog read (reason $reason)") })
+            assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains(why))
+            assertTrue("the refusal took $seconds s", seconds < 8.0)
+        }
+    }
+
+    /** Reason 4 (a time exchange) and 7 (in preparation) are busy: polled again; each reason is logged once per read. */
+    @Test fun busyReasonsArePolledAgainAndEachIsLoggedOnce() = runBlocking {
+        val busy = listOf(listOf(0, 1, 4), listOf(0, 1, 4), listOf(0, 1, 7), listOf(0, 1, 4))
+        val watch = StallingWatch(confirmHeader = true, notReady = busy)
+        WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
+        val data = withTimeout(30_000) { H5600HealthIO.request(peek = true) }
+        val lines = TestLog.recentEvents()
+        assertNotNull("ready after the busy answers: $lines", data.h5600)
+        assertEquals(1234, data.currentDaySteps)
+        assertTrue("polled until ready", watch.polls.get() >= busy.size + 1)
+        assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog poll: not ready, answer 00 01 04 (reason 4: busy)") })
+        assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog poll: not ready, answer 00 01 07 (reason 7: in preparation)") })
+        assertEquals(lines.toString(), 2, lines.count { it.contains("LifeLog poll: not ready") })
     }
 }

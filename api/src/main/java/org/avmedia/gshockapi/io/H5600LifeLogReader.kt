@@ -121,6 +121,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         var bulkCount = 0
         var silent = false
 
+        /** The watch refused the read in a poll answer (1: battery low, 2: too cold): no further attempt. */
+        @Volatile var refusedReason: Int? = null
+
         /** When the watch's last frame came, or when another job gave the link back (the watch waits for us meanwhile). */
         @Volatile var lastActivityMs = System.currentTimeMillis()
 
@@ -158,6 +161,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     private val lock = Any()
     private var active: Transfer? = null
+
+    /** The not-ready poll answers of the running read, each reason logged once. */
+    private var notReady = NotReadyAnswers()
 
     /** The workouts were read (or tried) before START in this Health read. */
     @Volatile private var workoutsTried = false
@@ -246,6 +252,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             return StepCounterData.unavailable()
         }
         lastError = null
+        synchronized(lock) { notReady = NotReadyAnswers() }
         workoutsTried = false
         firstAttemptDone = false
         requestStartedMs = System.currentTimeMillis()
@@ -395,6 +402,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 }
             outcome = when {
                 transfer.lost -> "link lost"
+                transfer.refusedReason != null -> "refused"
                 transfer.silent -> "not ready"
                 transfer.stalled -> "stalled"
                 !completed -> "timed out"
@@ -407,6 +415,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             val failed =
                 when {
+                    transfer.refusedReason != null -> refused(transfer.refusedReason!!)
                     transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true)
                     transfer.stalled -> afterStall(transfer, stepGoal)
                     else -> null
@@ -582,6 +591,19 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         return AttemptOutcome(kept, restart = false)
     }
 
+    /** The watch refused the read in a poll answer: it ends now with that reason, without a further attempt. */
+    private fun refused(reason: Int): AttemptOutcome {
+        val why =
+            when (reason) {
+                H5600LifeLogSync.REASON_BATTERY_LOW -> "the watch battery is too low for the LifeLog read"
+                else -> "the watch is too cold for the LifeLog read"
+            }
+        Timber.w("H5600: %s (reason %d)", why, reason)
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read ended: $why (reason $reason)")
+        lastError = "The LifeLog read ended: $why."
+        return AttemptOutcome(StepCounterData.unavailable(), restart = false)
+    }
+
     /**
      * True (logged, [lastError] set) when a chunk's checksum does not match: nothing of the read is decoded or kept, and
      * the read fails like any other.
@@ -742,6 +764,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             synchronized(lock) {
                 when (channel) {
                     H5600Channel.CONVOY -> {
+                        if (transfer.sync.isPolling) notReady.line(bytes)?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
                         transfer.convoyReplies.trySend(bytes)
                         when (bytes.firstOrNull()) {
                             KIND_4 -> transfer.kind4Replies.trySend(bytes)
@@ -783,14 +806,16 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 val next = transfer.sync.onMessage(channel, bytes)
                 transfer.phases?.let { p ->
                     val now = transfer.lastActivityMs
-                    if (wasPolling && !transfer.sync.isPolling) p.ready(now)
+                    if (wasPolling && !transfer.sync.isPolling && transfer.sync.refusedReason == null) p.ready(now)
                     if (!wasInData && transfer.sync.isTransferring) p.dataStarts(now)
                     if (transfer.sync.isFinished) p.ended(now)
                 }
                 // While polling, the watchdog owns the poll timing. The busy re-polls scheduled by
                 // the sync would duplicate it, so they are dropped here.
                 val pending = if (transfer.sync.isPolling) next.filter { it.delayMs == 0L } else next
-                pending to transfer.sync.isFinished   // capture isFinished; complete() moves below
+                // A refusal (battery low, too cold) ends the attempt at once.
+                transfer.sync.refusedReason?.let { if (wasPolling) transfer.refusedReason = it }
+                pending to (transfer.sync.isFinished || transfer.refusedReason != null)   // capture isFinished; complete() moves below
             }
         // Into the outbox, in the order of the messages: the job sends them. The echo writes first (e.g. the END echo for
         // 04 2e), then the end, so the job sends the echo before the attempt ends.

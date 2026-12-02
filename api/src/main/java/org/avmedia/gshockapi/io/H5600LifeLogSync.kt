@@ -42,7 +42,7 @@ enum class FailedAttemptEnd {
  * echoed only with [LifeLogEnding.ECHO]; with [LifeLogEnding.CLOSE] the reader runs the close sequence instead.
  */
 class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
-    private enum class Phase { IDLE, POLLING, SETUP, SETUP_WAIT, TRANSFER, DONE }
+    private enum class Phase { IDLE, POLLING, SETUP, SETUP_WAIT, TRANSFER, DONE, REFUSED }
 
     private var phase = Phase.IDLE
     private var sentSecondSetupWrite = false
@@ -50,6 +50,13 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
 
     /** The watch's END frame, once it came (the fallback of the close sequence echoes it). */
     var endFrame: ByteArray? = null
+        private set
+
+    /**
+     * The reason byte of a poll answer that refuses the read (1: battery low, 2: too cold), as the workout start ends on
+     * them; null while not refused. A refused read sends nothing more.
+     */
+    var refusedReason: Int? = null
         private set
 
     val isFinished: Boolean
@@ -84,8 +91,13 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
                 if (data.contentEquals(READY)) {
                     phase = Phase.SETUP
                     listOf(convoy(SETUP_FIRST))
+                } else if (notReadyReason(data).let { it == REASON_BATTERY_LOW || it == REASON_TOO_COLD }) {
+                    refusedReason = notReadyReason(data)
+                    phase = Phase.REFUSED
+                    emptyList()
                 } else {
                     // busy: the official app waits about 3.5 s before polling again
+                    // (reason 4 while the watch finishes a time exchange, 7 in preparation)
                     listOf(poll(delayMs = BUSY_RETRY_MS))
                 }
 
@@ -120,7 +132,7 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
             // The bulk fragments get no answer: the block is acknowledged after its end (`07 2E`), see [onDrsp].
             Phase.TRANSFER -> emptyList()
 
-            Phase.IDLE, Phase.DONE -> emptyList()
+            Phase.IDLE, Phase.DONE, Phase.REFUSED -> emptyList()
         }
 
     private fun onDrsp(data: ByteArray): List<H5600Write> {
@@ -182,6 +194,21 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
         val ECHO_REPLY_COMMANDS: Set<Int> = setOf(0x11, 0x3B, 0x3A, 0x2F, 0x13, 0x45)
 
         private const val BUSY_RETRY_MS = 1_000L
+        const val REASON_BATTERY_LOW = 1
+        const val REASON_TOO_COLD = 2
+
+        /** The reason byte of a not-ready poll answer (`00 <state> <reason>`), or null for another frame. Pure. */
+        fun notReadyReason(data: ByteArray): Int? =
+            if (data.size >= 3 && data[0] == 0.toByte() && !data.contentEquals(READY)) data[2].toInt() and 0xFF else null
+
+        /** What a reason byte of a poll answer means. Pure. */
+        fun reasonText(reason: Int): String =
+            when (reason) {
+                REASON_BATTERY_LOW -> "battery low"
+                REASON_TOO_COLD -> "too cold"
+                7 -> "in preparation"
+                else -> "busy"
+            }
         private const val NINE_BYTES = 9
         private const val BULK_PREFIX: Byte = 0x05
 
@@ -218,5 +245,21 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
 
         private fun ByteArray.startsWith(vararg prefix: Int): Boolean =
             size >= prefix.size && prefix.indices.all { this[it] == prefix[it].toByte() }
+    }
+}
+
+/**
+ * The not-ready poll answers of one read: each reason byte is logged once per read (the watch can repeat an answer about
+ * every 60 ms). Pure.
+ */
+class NotReadyAnswers {
+    private val seen = mutableSetOf<Int>()
+
+    /** The log line for [data], or null when it is no not-ready answer or its reason was logged in this read. */
+    fun line(data: ByteArray): String? {
+        val reason = H5600LifeLogSync.notReadyReason(data) ?: return null
+        if (!seen.add(reason)) return null
+        val hex = data.joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+        return "LifeLog poll: not ready, answer $hex (reason $reason: ${H5600LifeLogSync.reasonText(reason)})"
     }
 }
