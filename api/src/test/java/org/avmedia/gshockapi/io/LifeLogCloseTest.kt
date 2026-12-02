@@ -81,7 +81,10 @@ private class ClosingWatch(
             WatchChannel.DATA_REQUEST -> when {
                 f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF -> if (sixSeen >= 2) announce(0)
                 f[0] == 0x00 && f[1] == 0x2E -> later {
+                    // 19 data bytes and their CRC-16/KERMIT, low byte first.
+                    val crc = WorkoutCodec.crc16Kermit(ByteArray(19) { 0xAA.toByte() })
                     convoy(0x05, *IntArray(19) { 0xAA })
+                    convoy(0x05, crc and 0xFF, crc shr 8)
                     if (!stall) drsp(0x07, 0x2E, f[2], 19, 0, 0)
                 }
             }

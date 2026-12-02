@@ -70,4 +70,42 @@ class H5600LifeLogSyncTest {
         assertEquals(H5600Channel.CONVOY, H5600LifeLogSync.channelOf(byteArrayOf(0x04, 0x01, 0x30)))
         assertEquals(H5600Channel.DRSP, H5600LifeLogSync.channelOf(byteArrayOf(0x07, 0x2E, 0x00, 0x14, 0, 0)))
     }
+
+    /** As the workout start: reason 1 (battery low) and 2 (too cold) end the read, nothing more is sent. */
+    @Test fun batteryLowAndTooColdRefuseTheRead() {
+        for (reason in listOf(1, 2)) {
+            val sync = H5600LifeLogSync()
+            sync.start()
+            assertEquals(emptyList<H5600Write>(), sync.onMessage(H5600Channel.CONVOY, byteArrayOf(0, 1, reason.toByte())))
+            assertEquals(reason, sync.refusedReason)
+            assertFalse(sync.isPolling)
+            assertFalse(sync.isTransferring)
+            assertEquals("no ready after a refusal", emptyList<H5600Write>(), sync.onMessage(H5600Channel.CONVOY, byteArrayOf(0, 0, 0)))
+        }
+    }
+
+    /** Reason 4 (`00 01 04` while the watch finishes a time exchange) and 7 (in preparation) are busy: polled again. */
+    @Test fun reasonsFourAndSevenArePolledAgain() {
+        for (reason in listOf(4, 7)) {
+            val sync = H5600LifeLogSync()
+            sync.start()
+            val writes = sync.onMessage(H5600Channel.CONVOY, byteArrayOf(0, 1, reason.toByte()))
+            assertEquals(1, writes.size)
+            assertTrue(writes.single().data.contentEquals(byteArrayOf(0, 0, 0)))
+            assertTrue(sync.isPolling)
+            assertEquals(null, sync.refusedReason)
+        }
+    }
+
+    @Test fun eachNotReadyReasonIsLoggedOncePerRead() {
+        val answers = NotReadyAnswers()
+        assertEquals("LifeLog poll: not ready, answer 00 01 04 (reason 4: busy)", answers.line(byteArrayOf(0, 1, 4)))
+        assertEquals(null, answers.line(byteArrayOf(0, 1, 4)))
+        assertEquals("LifeLog poll: not ready, answer 00 01 07 (reason 7: in preparation)", answers.line(byteArrayOf(0, 1, 7)))
+        assertEquals("LifeLog poll: not ready, answer 00 01 01 (reason 1: battery low)", answers.line(byteArrayOf(0, 1, 1)))
+        assertEquals("LifeLog poll: not ready, answer 00 01 02 (reason 2: too cold)", answers.line(byteArrayOf(0, 1, 2)))
+        assertEquals("ready is no not-ready answer", null, answers.line(byteArrayOf(0, 0, 0)))
+        assertEquals("a bulk frame is none", null, answers.line(byteArrayOf(5, 1, 4)))
+        assertEquals("a new read logs again", "LifeLog poll: not ready, answer 00 01 04 (reason 4: busy)", NotReadyAnswers().line(byteArrayOf(0, 1, 4)))
+    }
 }

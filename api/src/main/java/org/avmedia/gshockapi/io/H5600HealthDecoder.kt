@@ -26,12 +26,12 @@ import java.time.ZoneOffset
  * Stream layout, from the transfer captures:
  * - Every bulk notification starts with 0x05. The watch sends each block (the header, then one block
  *   per announced frame, in announcement order) as chunks of 512 data bytes, each followed by a
- *   2-byte checksum. A chunk spans several notifications, so a checksum is not at the end of a
- *   notification. Prefix and checksums are removed (see [lifeLogStream]), then every byte is
- *   XOR'd with 0xFF.
+ *   2-byte checksum (CRC-16/KERMIT over the chunk as received, low byte first; see [checksumFailure]). A chunk spans
+ *   several notifications, so a checksum is not at the end of a notification. Prefix and checksums are removed (see
+ *   [lifeLogStream]), then every byte is XOR'd with 0xFF.
  * - The stream begins with a 20-byte header: magic `00 0F 00 00 00`, then the UTC time
- *   (year-2000, month, day, hour, minute), the payload length, the day's steps (u16 at 14,
- *   valid only when bytes 16-17 are zero) and the energy of the day so far (u16 at 18, kcal).
+ *   (year-2000, month, day, hour, minute), the payload length, the day's steps (u32 at 14, not
+ *   reported above [MAX_DAY_STEPS]) and the energy of the day so far (u16 at 18, kcal).
  * - Frames follow. Each frame is a type byte, a 4-byte LE length and a body. A frame is found by
  *   searching for its exact header, which uses the length announced for it.
  * - 5-minute step and energy slots (frames 0x50 and 0x51) are 4-byte records: u16 value, u16 flag.
@@ -140,8 +140,9 @@ object H5600HealthDecoder {
             }.getOrNull() ?: return null
         val localTime = utcTime.atZoneSameInstant(zone).toLocalDateTime()
 
-        val steps = buffer.getShort(14).toInt() and 0xFFFF
-        val stepsReadable = stream[16] == 0.toByte() && stream[17] == 0.toByte() && steps <= MAX_DAY_STEPS
+        // Bytes 14 to 17: the day's steps, u32 little-endian (a u16 with zero high bytes was read before; same value below 65536).
+        val steps = buffer.getInt(14).toLong() and 0xFFFF_FFFFL
+        val stepsReadable = steps <= MAX_DAY_STEPS
         val energyRaw = buffer.getShort(18).toInt() and 0xFFFF
 
         val spans = locateFrames(stream, announcedLengths)
@@ -227,7 +228,7 @@ object H5600HealthDecoder {
             dayOfMonth = localTime.dayOfMonth,
             hourlySteps = hourly.toList(),
             dailyHistory = emptyList(),
-            currentDaySteps = if (stepsReadable) steps else null,
+            currentDaySteps = if (stepsReadable) steps.toInt() else null,
             hourlyByHour = hourly.toList(),
             hourlyIntervals = intervals,
             raw = stream,
@@ -248,33 +249,75 @@ object H5600HealthDecoder {
         notifications: List<ByteArray>,
         announcedLengths: Map<Int, Int>,
     ): ByteArray {
+        val raw = bulkPayload(notifications)
+        val out = java.io.ByteArrayOutputStream()
+        for (chunk in chunks(raw.size, announcedLengths)) out.write(raw, chunk.first, chunk.last - chunk.first + 1)
+        return out.toByteArray().map { (it.toInt() xor 0xFF).toByte() }.toByteArray()
+    }
+
+    /**
+     * Why the chunks of a LifeLog transfer cannot be used, or null when every chunk's checksum matches. The checksum is
+     * CRC-16/KERMIT, low byte first, over the chunk's bytes as received (before the inversion), as in the workout
+     * transfer. Chunks are counted from 1 in arrival order (chunk 1 is the header). Only the chunks of the header and the
+     * announced blocks are checked: not a chunk whose checksum bytes did not arrive (a cut stream, decoded as before), nor
+     * bytes beyond the announced blocks. Pure.
+     */
+    fun checksumFailure(
+        notifications: List<ByteArray>,
+        announcedLengths: Map<Int, Int>,
+    ): String? {
+        val raw = bulkPayload(notifications)
+        chunks(raw.size, announcedLengths, beyondAnnounced = false).forEachIndexed { index, chunk ->
+            val at = chunk.last + 1
+            if (at + CHECKSUM_BYTES > raw.size) return null
+            val stored = (raw[at].toInt() and 0xFF) or ((raw[at + 1].toInt() and 0xFF) shl 8)
+            if (WorkoutCodec.crc16Kermit(raw, chunk.first, at) != stored) {
+                return "LifeLog chunk ${index + 1} checksum mismatch"
+            }
+        }
+        return null
+    }
+
+    /** The bulk notifications' payloads (prefix dropped), in arrival order. */
+    private fun bulkPayload(notifications: List<ByteArray>): ByteArray {
         val payload = java.io.ByteArrayOutputStream()
         for (notification in notifications) {
             if (notification.size > 1 && notification[0] == BULK_PREFIX) {
                 payload.write(notification, 1, notification.size - 1)
             }
         }
-        val raw = payload.toByteArray()
-        val out = java.io.ByteArrayOutputStream()
-        var pos = 0
+        return payload.toByteArray()
+    }
 
+    /**
+     * The data bytes of each chunk in a payload of [size] bytes (each chunk is followed by its 2 checksum bytes), as
+     * [lifeLogStream] describes the blocks. Empty chunks are left out; [beyondAnnounced] false: also the bytes after the
+     * announced blocks.
+     */
+    private fun chunks(
+        size: Int,
+        announcedLengths: Map<Int, Int>,
+        beyondAnnounced: Boolean = true,
+    ): List<IntRange> {
+        val out = mutableListOf<IntRange>()
+        var pos = 0
         val blockLengths = listOf(announcedLengths[0] ?: HEADER_SIZE) + announcedLengths.filterKeys { it != 0 }.values
         for (length in blockLengths) {
             var remaining = length
-            while (remaining > 0 && pos < raw.size) {
-                val take = minOf(CHUNK_BYTES, remaining, raw.size - pos)
-                out.write(raw, pos, take)
+            while (remaining > 0 && pos < size) {
+                val take = minOf(CHUNK_BYTES, remaining, size - pos)
+                out += pos until pos + take
                 pos += take + CHECKSUM_BYTES
                 remaining -= take
             }
         }
-        while (pos < raw.size) {
-            val left = raw.size - pos
+        while (beyondAnnounced && pos < size) {
+            val left = size - pos
             val take = if (left > CHUNK_BYTES + CHECKSUM_BYTES) CHUNK_BYTES else maxOf(0, left - CHECKSUM_BYTES)
-            out.write(raw, pos, take)
+            if (take > 0) out += pos until pos + take
             pos += take + CHECKSUM_BYTES
         }
-        return out.toByteArray().map { (it.toInt() xor 0xFF).toByte() }.toByteArray()
+        return out
     }
 
     /** The tags of the sections found in a decoded LifeLog [stream] ([StepCounterData.raw]), lowest first. */
