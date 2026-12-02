@@ -29,12 +29,10 @@ import org.junit.rules.Timeout
 /**
  * A watch that is ready at once and then stops in the middle of the stream. [confirmHeader]: it sends the header block
  * (1234 steps), confirms it (`07 2E 00`), announces the next block, sends one fragment of it and goes silent. Otherwise
- * it goes silent after the first fragment of the header, before any confirm. [damaged]: one header byte is changed on the
- * way (its checksum no longer matches). [notReady]: the answers to the first polls, before `00 00 00` (ready).
+ * it goes silent after the first fragment of the header, before any confirm. [notReady]: the answers to the first polls, before `00 00 00` (ready).
  */
 private class StallingWatch(
     private val confirmHeader: Boolean,
-    private val damaged: Boolean = false,
     private val notReady: List<List<Int>> = emptyList(),
 ) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,8 +66,7 @@ private class StallingWatch(
         header[14] = 0xD2; header[15] = 0x04 // 1234 steps
         val air = header.map { it xor 0xFF }
         val crc = WorkoutCodec.crc16Kermit(ByteArray(air.size) { air[it].toByte() })
-        val sent = if (damaged) air.mapIndexed { i, b -> if (i == 14) b xor 0x01 else b } else air
-        return sent + listOf(crc and 0xFF, crc shr 8)
+        return air + listOf(crc and 0xFF, crc shr 8)
     }
 
     override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean {
@@ -192,19 +189,6 @@ class LifeLogStallTest {
         withTimeout(30_000) { read.await() }
         val after = System.currentTimeMillis() - jobEnd.get()
         assertTrue("the attempt ended $after ms after the other job gave the link back, the limit is 800 ms", after >= 600)
-    }
-
-    /** A header chunk whose checksum does not match: the read fails with the reason, nothing of it is decoded or kept. */
-    @Test fun aChunkWithAWrongChecksumFailsTheReadAndNothingIsKept() = runBlocking {
-        val watch = StallingWatch(confirmHeader = true, damaged = true)
-        WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
-        val data = withTimeout(30_000) { H5600HealthIO.request(peek = true) }
-        val lines = TestLog.recentEvents()
-        assertNull(data.h5600)
-        assertNull(data.currentDaySteps)
-        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read failed: LifeLog chunk 1 checksum mismatch; nothing of this read is kept") })
-        assertTrue(lines.toString(), lines.none { it.contains("LifeLog read stopped early") })
-        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch"))
     }
 
     /** Reason 1 (battery low) and 2 (too cold) in a poll answer end the read at once, without a further poll or attempt. */

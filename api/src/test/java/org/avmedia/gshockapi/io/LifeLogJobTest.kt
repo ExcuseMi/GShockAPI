@@ -60,8 +60,24 @@ private class StreamingWatch(private val blocks: Int, private val onAck: (Int) -
 
     private fun drsp(vararg b: Int) = H5600HealthIO.onDrsp(hex(b.toList()))
 
+    /**
+     * The stream on the air: the 20-byte header the decoder expects first, then the announced [blocks] times 19 bytes,
+     * each chunk of up to 512 bytes followed by its CRC-16/KERMIT (low byte first); cut into [blocks] fragments.
+     */
+    private val pieces: List<List<Int>> = run {
+        val data = List(20 + blocks * 19) { (it * 3) and 0xFF }
+        val wire = listOf(data.take(20), data.drop(20)).flatMap { block ->
+            block.chunked(512).flatMap { chunk ->
+                val crc = WorkoutCodec.crc16Kermit(ByteArray(chunk.size) { chunk[it].toByte() })
+                chunk + listOf(crc and 0xFF, crc shr 8)
+            }
+        }
+        val size = (wire.size + blocks - 1) / blocks
+        wire.chunked(size).also { check(it.size == blocks) }
+    }
+
     private fun block(n: Int) = later {
-        H5600HealthIO.onConvoy(hex(listOf(0x05, n) + List(18) { (n * 3 + it) and 0xFF }))
+        H5600HealthIO.onConvoy(hex(listOf(0x05) + pieces[n]))
         drsp(0x07, 0x2E, 0x01, 19, 0, 0)
     }
 
