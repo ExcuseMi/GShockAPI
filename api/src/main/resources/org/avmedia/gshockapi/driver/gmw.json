@@ -43,7 +43,7 @@
     "time.dst": "The DST state answer per state (time.dst.0, .2, .4), read with today's per-link time code.",
     "sound.button_tone": "0x13 byte 1 bit 0x02 (set means off) and, in a frame long enough, byte 12 bit 0x04 (set means on): the old encoder writes both.",
     "reminders": "Titles (0x30 n, 18 ASCII bytes after the title filter) and times (0x31 n, BCD dates, repeat rules): today's reminder code.",
-    "battery.level": "0x28 byte 1, scaled from 9 to 19 to 0..100 by today's condition code.",
+    "battery.level": "The watch status transfer (00 05 AB 00 00 on 0023, its answer on 0024, then 04 05 AB 00 00): byte 7, 0x10..0x14 = 1..5 bars, kept as 20..100. When it fails: 0x28 byte 1, scaled from 9 to 19 to 0..100 by today's condition code (stuck at 0x0F on a GMW-B5000).",
     "watch.temperature": "0x28 byte 2 in degrees Celsius, by today's condition code.",
     "connection.button": "The 0x10 answer of this connection: the button that started it."
   },
