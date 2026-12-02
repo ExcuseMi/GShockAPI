@@ -14,7 +14,8 @@ import timber.log.Timber
  */
 object WatchDataTap {
     /**
-     * One read: its [kind] ("lifelog", "sleep", "condition", "workout", "setting"), the [raw] bytes, more raw parts by
+     * One read: its [kind] ("lifelog", "sleep", "condition", "notice" (a `0x28` the watch sent unasked), "workout",
+     * "setting"), the [raw] bytes, more raw parts by
      * name (a LifeLog section by its tag, "0x53"), the [decoded] result as the library made it, the request [code] of a
      * setting read, the watch's [model] name ("" when unknown) and the key of its link [watch] (its address; "" when
      * not known), so two watches of one model stay apart.
@@ -44,9 +45,6 @@ object WatchDataTap {
     private const val FRAME_HEADER_SIZE = 5
     private const val TAG_SLEEP_STAGES = 0x53
     private const val TAG_NIGHT = 0x5A
-    private const val WORKOUT_FLAG_INDEX = 7
-    private const val ACTIVITY_BYTE = 8
-    private const val LIFELOG_BYTE = 9
 
     fun emit(read: Read) {
         _reads.tryEmit(read)
@@ -77,12 +75,22 @@ object WatchDataTap {
         }.onFailure { Timber.w(it, "Watch data copy failed") }
     }
 
-    /** What the library reads from a `0x28` answer (code byte first): the workout flag and the two pending flags. */
+    /**
+     * What the library reads from a `0x28` answer (code byte first, [WatchCondition]): the workout flag (b7), workouts
+     * waiting (b7 is 1 or 2), LifeLog waiting (b9 bit 0x01) and the watch asking not to be changed (b8 bit 0x04).
+     */
     fun conditionFlags(b: ByteArray): Map<String, Any?> = mapOf(
-        "workoutFlag" to b.getOrNull(WORKOUT_FLAG_INDEX)?.let { it.toInt() and 0xFF },
-        "activityLogPending" to b.getOrNull(ACTIVITY_BYTE)?.let { it.toInt() != 0 },
-        "lifeLogPending" to b.getOrNull(LIFELOG_BYTE)?.let { it.toInt() != 0 },
+        "workoutFlag" to b.getOrNull(WatchCondition.ACTIVITY_POSITION)?.let { it.toInt() and 0xFF },
+        "activityLogPending" to WatchCondition.activityWaiting(b),
+        "lifeLogPending" to WatchCondition.lifeLogWaiting(b),
+        "noChange" to WatchCondition.noChange(b),
     )
+
+    /** A `0x28` the watch sent by itself (no read of ours waited for it): kind "notice", code first. */
+    internal fun notice(model: String, watch: String, frame: ByteArray) {
+        if (!wanted() || frame.isEmpty()) return
+        emit(Read("notice", frame, conditionFlags(frame), code = WatchCondition.CODE, model = model, watch = watch))
+    }
 
     /** A workout read: the header, the data and lap blocks as read (each block whole), and the decoded session. */
     internal fun workout(header: WorkoutHeader, data: List<ByteArray>, laps: List<ByteArray>, session: WorkoutSession, watch: String = "") {

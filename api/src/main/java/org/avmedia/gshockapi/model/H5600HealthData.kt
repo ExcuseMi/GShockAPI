@@ -24,9 +24,9 @@ data class H5600HealthData(
     val activity: ActivitySeconds? = null,
     /** Daily step target set on the watch. */
     val stepGoal: Int? = null,
-    /** True when the watch reports LifeLog data not yet transferred; null when unknown. */
+    /** True when the watch reports LifeLog data not yet transferred (0x28 b9 bit 0x01); null when unknown. */
     val lifeLogPending: Boolean? = null,
-    /** True when the watch reports workout (ActivityLog) data pending; null when unknown. */
+    /** True when the watch reports workout (ActivityLog) data pending (0x28 b7 is 1 or 2); null when unknown. */
     val activityLogPending: Boolean? = null,
     /** Sleep and Nightly Recharge from sections 0x53 and 0x5A; null on a transfer without them. */
     val sleep: SleepData? = null,

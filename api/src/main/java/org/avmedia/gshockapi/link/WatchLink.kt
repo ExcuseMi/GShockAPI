@@ -74,12 +74,19 @@ class WatchLink internal constructor(
     /** The frame sequencer of this link: one frame at a time, a read done when its answer came. Reached only through [jobs]. */
     @Volatile var frames: WatchQueue = WatchQueue(
         scope,
-        transport = WatchTransport { channel, frame -> this.gatt.write(channel, frame) },
+        transport = WatchTransport { channel, frame ->
+            // Each read of 0x28: its answer is told apart from a 0x28 the watch sends by itself.
+            if (channel == WatchChannel.READ_REQUEST && frame.size == 1 && frame[0] == org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) conditions.asked()
+            this.gatt.write(channel, frame)
+        },
         // The answer lengths of this link's own model.
         layouts = { watchInfo.info.protocol === H5600Protocol },
     )
 
     val jobs = WatchJobQueue(scope, { frames }, initial)
+
+    /** This link's reads of `0x28` that wait for their answer: any other `0x28` the watch sent by itself ([LinkDispatcher]). */
+    val conditions: org.avmedia.gshockapi.io.ConditionNotices = org.avmedia.gshockapi.io.ConditionNotices()
 
     val state: StateFlow<LinkState> get() = jobs.state
 
@@ -276,6 +283,7 @@ class WatchLink internal constructor(
         notifications.linkEnded()
         jobs.linkDown("The link to the watch was closed.")
         connection.setup.onLinkLost()
+        conditions.reset()
         // A LifeLog read in progress ends with the link (it must not run its setup on the next one).
         transfers.lifeLog.onLinkLost()
     }

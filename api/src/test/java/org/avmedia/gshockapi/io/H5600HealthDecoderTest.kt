@@ -112,12 +112,18 @@ class H5600HealthDecoderTest {
     @Test
     fun readsWatchConditionFlagsForLifeLogAndActivityLog() {
         val head = header(steps = 0, energy = 0)
-        val condition = byteArrayOf(0x28, 0x06, 0x1A, 0, 0, 0xFA.toByte(), 0, 0, 5, 1)
+        fun flags(condition: ByteArray) =
+            H5600HealthDecoder.decode(notifications(head), emptyMap(), zone, watchCondition = condition)
+                ?.h5600.let { it?.lifeLogPending to it?.activityLogPending }
+        fun flags(b7: Int, b8: Int, b9: Int) = flags(byteArrayOf(0x28, 0x06, 0x1A, 0, 0, 0xFA.toByte(), 0, b7.toByte(), b8.toByte(), b9.toByte()))
 
-        val data = H5600HealthDecoder.decode(notifications(head), emptyMap(), zone, watchCondition = condition)
-
-        assertEquals(true, data?.h5600?.lifeLogPending)
-        assertEquals(true, data?.h5600?.activityLogPending)
+        // b7 1 or 2: workouts wait; b9 bit 0: LifeLog waits; b8 (time, home, do not change) is neither.
+        assertEquals(true to true, flags(1, 0, 1))
+        assertEquals(false to true, flags(2, 0, 0))
+        assertEquals(false to false, flags(0, 4, 0))
+        assertEquals(false to false, flags(3, 7, 2))
+        assertEquals(true to false, flags(0, 0, 3))
+        assertEquals(null to null, flags(byteArrayOf(0x28, 6)))
     }
 
     @Test
@@ -211,15 +217,15 @@ class H5600HealthDecoderTest {
         assertEquals(listOf(0x50, 0x53, 0x5A), tags)
         val condition = ByteArray(10).also { it[8] = 0x04 }
         assertEquals(
-            "LifeLog sections: 50 53 5A; 0x28 b8=04 b9=00; nights 2025-02-03",
+            "LifeLog sections: 50 53 5A; 0x28 b7=00 b8=04 b9=00; nights 2025-02-03",
             H5600HealthDecoder.sectionsLine(tags, condition, data.h5600!!.sleep!!.nights.map { it.date }),
         )
     }
 
     @Test
     fun sectionsLineWithoutAConditionAnswerOrSections() {
-        assertEquals("LifeLog sections: none; 0x28 b8=-- b9=--", H5600HealthDecoder.sectionsLine(emptyList(), null))
-        assertEquals("LifeLog sections: 65 72; 0x28 b8=01 b9=--", H5600HealthDecoder.sectionsLine(listOf(0x72, 0x65).sorted(), byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)))
+        assertEquals("LifeLog sections: none; 0x28 b7=-- b8=-- b9=--", H5600HealthDecoder.sectionsLine(emptyList(), null))
+        assertEquals("LifeLog sections: 65 72; 0x28 b7=00 b8=01 b9=--", H5600HealthDecoder.sectionsLine(listOf(0x72, 0x65).sorted(), byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)))
     }
 
     /** The header's steps are a u32 at 14: a day above 65535 steps keeps its count. */

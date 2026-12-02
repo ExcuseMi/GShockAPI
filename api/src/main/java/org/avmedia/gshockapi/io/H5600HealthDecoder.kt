@@ -96,8 +96,6 @@ object H5600HealthDecoder {
     private const val CLOSED_HEART_RATE_AT = 99
     private const val CLOSED_REMINDERS_TAG = 0x61
     private const val CLOSED_REMINDERS_AT = 48
-    private const val WATCH_CONDITION_LIFELOG_BYTE = 9
-    private const val WATCH_CONDITION_ACTIVITY_BYTE = 8
     private val HEADER_MAGIC = byteArrayOf(0x00, 0x0F, 0x00, 0x00, 0x00)
     private val FRAME_ORDER = intArrayOf(0x65, 0x50, 0x51, 0x52, 0x53, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x63, 0x72)
 
@@ -188,8 +186,6 @@ object H5600HealthDecoder {
         }
         val closed = closedDays(frameBody(stream, spans, TAG_CLOSED_DAYS))
 
-        val watchFlags = watchCondition?.takeIf { it.size > WATCH_CONDITION_LIFELOG_BYTE }
-
         val health =
             H5600HealthData(
                 energyKcal = energyRaw,
@@ -217,8 +213,8 @@ object H5600HealthDecoder {
                 closedDays = closed,
                 hourlyKcal = hourlyKcal.toList(),
                 stepGoal = stepGoal,
-                lifeLogPending = watchFlags?.let { it[WATCH_CONDITION_LIFELOG_BYTE].toInt() != 0 },
-                activityLogPending = watchFlags?.let { it[WATCH_CONDITION_ACTIVITY_BYTE].toInt() != 0 },
+                lifeLogPending = WatchCondition.lifeLogWaiting(watchCondition),
+                activityLogPending = WatchCondition.activityWaiting(watchCondition),
             )
 
         return StepCounterData(
@@ -327,19 +323,18 @@ object H5600HealthDecoder {
     ): List<Int> = locateFrames(stream, announcedLengths).keys.sorted()
 
     /**
-     * The one log line of a LifeLog read: the sections received, bytes 8 and 9 of the watch condition (0x28) answer
-     * ("--" when the answer is missing or too short) and the dates of the nights that came in, as in
-     * "LifeLog sections: 50 51 52 56 65 72; 0x28 b8=04 b9=00". Pure.
+     * The one log line of a LifeLog read: the sections received, bytes 7, 8 and 9 of the watch condition (0x28) answer
+     * ([WatchCondition]; "--" when the answer is missing or too short) and the dates of the nights that came in, as in
+     * "LifeLog sections: 50 51 52 56 65 72; 0x28 b7=00 b8=04 b9=00". Pure.
      */
     fun sectionsLine(
         tags: List<Int>,
         watchCondition: ByteArray?,
         nights: List<java.time.LocalDate> = emptyList(),
     ): String {
-        fun byte(i: Int) = watchCondition?.getOrNull(i)?.let { "%02X".format(it.toInt() and 0xFF) } ?: "--"
         val sections = tags.joinToString(" ") { "%02X".format(it) }.ifEmpty { "none" }
         val nightPart = if (nights.isEmpty()) "" else "; nights ${nights.sorted().joinToString(" ")}"
-        return "LifeLog sections: $sections; 0x28 b8=${byte(WATCH_CONDITION_ACTIVITY_BYTE)} b9=${byte(WATCH_CONDITION_LIFELOG_BYTE)}$nightPart"
+        return "LifeLog sections: $sections; 0x28 ${WatchCondition.bytesLine(watchCondition)}$nightPart"
     }
 
     internal fun locateFrames(

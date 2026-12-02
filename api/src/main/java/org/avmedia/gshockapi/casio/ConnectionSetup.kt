@@ -278,8 +278,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     }
 
     private fun timeChangeAllowed(): Boolean {
-        val v = condition.getOrNull(8) ?: return true.also { ConnectionKeepAlive.log("0x28 unknown: time change taken as allowed") }
-        return v and 0x04 == 0
+        // b8 bit 0x04: the watch asks not to be changed now ([org.avmedia.gshockapi.io.WatchCondition.NO_CHANGE]).
+        val v = condition.getOrNull(org.avmedia.gshockapi.io.WatchCondition.CHANGE_POSITION) ?: return true.also { ConnectionKeepAlive.log("0x28 unknown: time change taken as allowed") }
+        return v and org.avmedia.gshockapi.io.WatchCondition.NO_CHANGE == 0
     }
 
     private fun timeUpdate() {
