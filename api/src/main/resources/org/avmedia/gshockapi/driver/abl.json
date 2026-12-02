@@ -8,6 +8,7 @@
   "about": "The frames of the standard file (standard.json) for the ABL_100, F_B100 and BSA_B100 entries of the model table: the step counter (today's step code), and none of auto light, date order, weekday language, world cities, home time, DST, battery level, temperature or reminders (the old settings code neither reads nor sets their bits for these models; here those bits stay as the watch has them). Every layout here is the one of the library's code for these models today (StandardProtocol, SettingsIO, TimeAdjustmentIO, AlarmsIO, StepCounterIO), nothing more. Frame positions count the command code as byte 0. The exercise profile (ABL-100WE, F-B100W) has no key: it stays on today's code. Every 0x13 setting needs a frame of at least 6 bytes, as in gmw.json (the watches send 17); the old decoder of these models also read a frame of 3 to 5 bytes.",
   "keeps_connection": false,
   "models": [
+    { "name": "ABL-100", "note": "WatchInfo model ABL_100 (the name without the WE suffix, as upstream lists it); as ABL-100WE." },
     { "name": "ABL-100WE", "note": "WatchInfo model ABL_100; exercise profile on today's code (WatchApi.getExerciseProfile, ExerciseIO)." },
     { "name": "F-B100W", "note": "WatchInfo model F_B100; exercise profile on today's code (WatchApi.getExerciseProfile, ExerciseIO)." },
     { "name": "BSA-B100", "note": "WatchInfo model BSA_B100; no exercise profile." }

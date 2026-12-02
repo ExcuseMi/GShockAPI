@@ -11,11 +11,11 @@ import org.junit.Test
  */
 class AblDriverTest : StandardGolden(NAMES, "abl", Drivers.ABL_FILE) {
     companion object {
-        val NAMES = listOf("ABL-100WE", "F-B100W", "BSA-B100").map { "CASIO $it" }
+        val NAMES = listOf("ABL-100", "ABL-100WE", "F-B100W", "BSA-B100").map { "CASIO $it" }
     }
 
     @Test fun theExerciseProfileIsTheTablesAndStaysOnTheCode() {
-        assertEquals(listOf(true, true, false), NAMES.map { WatchInfo.infoFor(it).hasExerciseProfile })
+        assertEquals(listOf(true, true, true, false), NAMES.map { WatchInfo.infoFor(it).hasExerciseProfile })
         for (name in NAMES) assertEquals(name, true, Keys.STEPS_TODAY.id in Drivers.capabilities(name))
     }
 }

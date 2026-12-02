@@ -47,6 +47,7 @@ class LinkWatchInfo internal constructor() {
     val keepsConnection: Boolean get() = info.keepsConnection
     val findButtonUserDefined: Boolean get() = info.findButtonUserDefined
     val hasPowerSavingMode: Boolean get() = info.hasPowerSavingMode
+    val hasDoNotDisturb: Boolean get() = info.hasDoNotDisturb
     val chimeInSettings: Boolean get() = info.chimeInSettings
     val vibrate: Boolean get() = info.vibrate
     val hasHealthFunctions: Boolean get() = info.hasHealthFunctions

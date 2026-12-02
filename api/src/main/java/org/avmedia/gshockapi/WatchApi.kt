@@ -332,7 +332,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** A checked change of the bytes [touched] of the settings frame [code] of this watch. */
     suspend fun modifySetting(code: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?): SettingWriteResult =
-        link.rawSettings.modifySafe(code, touched, change)
+        link.rawSettings.modifySafe(code, touched, change = change)
 
     /** This watch's checked settings writer; [read] gives the frame a write starts from. */
     fun settingWriter(read: suspend (Int) -> ByteArray? = { link.rawSettings.readFrame(it, fresh = true) }): SafeSettingWrite = link.rawSettings.safeWriter(read)
