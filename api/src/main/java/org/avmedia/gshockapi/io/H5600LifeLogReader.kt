@@ -434,6 +434,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         "${snapshot.first.size} CONVOY notifications, announcements=${snapshot.second}",
             )
 
+            if (checksumFailed(snapshot.first, snapshot.second)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
             val decoded =
                 H5600HealthDecoder.decode(
                     notifications = snapshot.first,
@@ -572,12 +573,25 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
             "LifeLog attempt ended: no frame from the watch for ${stallMs / 1000} s ($blocks blocks confirmed before)",
         )
+        if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
         val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
         if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true)
         WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept)
         lastError = "The watch stopped answering during the LifeLog read. What it had sent is kept; the rest is read at the next read."
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped early: steps ${kept.currentDaySteps} from $blocks confirmed blocks, the rest stays on the watch")
         return AttemptOutcome(kept, restart = false)
+    }
+
+    /**
+     * True (logged, [lastError] set) when a chunk's checksum does not match: nothing of the read is decoded or kept, and
+     * the read fails like any other.
+     */
+    private fun checksumFailed(notifications: List<ByteArray>, announced: Map<Int, Int>): Boolean {
+        val reason = H5600HealthDecoder.checksumFailure(notifications, announced) ?: return false
+        Timber.w("H5600: %s; nothing of this read is kept", reason)
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read failed: $reason; nothing of this read is kept")
+        lastError = "The LifeLog read failed: $reason. Nothing of it was kept."
+        return true
     }
 
     /**

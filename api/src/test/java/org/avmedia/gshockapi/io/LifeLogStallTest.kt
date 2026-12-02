@@ -29,9 +29,13 @@ import org.junit.rules.Timeout
 /**
  * A watch that is ready at once and then stops in the middle of the stream. [confirmHeader]: it sends the header block
  * (1234 steps), confirms it (`07 2E 00`), announces the next block, sends one fragment of it and goes silent. Otherwise
- * it goes silent after the first fragment of the header, before any confirm.
+ * it goes silent after the first fragment of the header, before any confirm. [damaged]: one header byte is changed on the
+ * way (its checksum no longer matches).
  */
-private class StallingWatch(private val confirmHeader: Boolean) : WatchTransport {
+private class StallingWatch(
+    private val confirmHeader: Boolean,
+    private val damaged: Boolean = false,
+) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val starts = AtomicInteger()
     @Volatile private var sixSeen = 0
@@ -54,13 +58,16 @@ private class StallingWatch(private val confirmHeader: Boolean) : WatchTransport
 
     private fun drsp(vararg b: Int) = H5600HealthIO.onDrsp(hex(b.toList()))
 
-    /** The header as it goes over the air: every byte inverted, two checksum bytes behind it. */
+    /** The header as it goes over the air: every byte inverted, its CRC-16/KERMIT behind it (low byte first). */
     private fun headerOnAir(): List<Int> {
         val header = IntArray(HEADER) { 0 }
         header[1] = 0x0F
         header[5] = 26; header[6] = 11; header[7] = 27; header[8] = 1
         header[14] = 0xD2; header[15] = 0x04 // 1234 steps
-        return header.map { it xor 0xFF } + listOf(0, 0)
+        val air = header.map { it xor 0xFF }
+        val crc = WorkoutCodec.crc16Kermit(ByteArray(air.size) { air[it].toByte() })
+        val sent = if (damaged) air.mapIndexed { i, b -> if (i == 14) b xor 0x01 else b } else air
+        return sent + listOf(crc and 0xFF, crc shr 8)
     }
 
     override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean {
@@ -180,5 +187,18 @@ class LifeLogStallTest {
         withTimeout(30_000) { read.await() }
         val after = System.currentTimeMillis() - jobEnd.get()
         assertTrue("the attempt ended $after ms after the other job gave the link back, the limit is 800 ms", after >= 600)
+    }
+
+    /** A header chunk whose checksum does not match: the read fails with the reason, nothing of it is decoded or kept. */
+    @Test fun aChunkWithAWrongChecksumFailsTheReadAndNothingIsKept() = runBlocking {
+        val watch = StallingWatch(confirmHeader = true, damaged = true)
+        WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
+        val data = withTimeout(30_000) { H5600HealthIO.request(peek = true) }
+        val lines = TestLog.recentEvents()
+        assertNull(data.h5600)
+        assertNull(data.currentDaySteps)
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read failed: LifeLog chunk 1 checksum mismatch; nothing of this read is kept") })
+        assertTrue(lines.toString(), lines.none { it.contains("LifeLog read stopped early") })
+        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch"))
     }
 }
