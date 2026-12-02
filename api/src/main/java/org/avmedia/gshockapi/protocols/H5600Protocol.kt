@@ -62,6 +62,9 @@ object H5600Protocol : StandardProtocol() {
                 routes.own +
                 mapOf(
                     0x3D to link.notifications.gate::onManager,
+                    // The setup reads 0x20 through the settings reader, which takes its own answer; one nobody waits for is
+                    // not an error.
+                    0x20 to link.rawSettings::onReceived,
                     H5600Channel.DRSP.key to { d: String -> if (transfers.tide.isActive) transfers.tide.onDrsp(d) else if (transfers.workouts.isActive) transfers.workouts.onDrsp(d) else transfers.lifeLog.onDrsp(d) },
                     H5600Channel.CONVOY.key to { d: String -> if (transfers.tide.isActive) transfers.tide.onConvoy(d) else if (transfers.workouts.isActive) transfers.workouts.onConvoy(d) else transfers.lifeLog.onConvoy(d) },
                     H5600Channel.STATUS.key to transfers.lifeLog::onStatus,

@@ -55,6 +55,9 @@ object CachedIO {
         value: Any,
     ) = cache.put(key, value)
 
+    /** The cached value, or null when there is none (a new connection clears the cache). */
+    fun <T : Any> getOrNull(key: String): T? = cache.getOrNull(key)
+
     fun <T : Any> get(key: String): T = cache.get(key)
 
     fun createKey(data: String): String = CachedIOFunctional.createKey(data)

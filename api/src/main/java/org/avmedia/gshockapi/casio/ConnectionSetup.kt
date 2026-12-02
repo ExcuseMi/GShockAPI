@@ -1,6 +1,7 @@
 package org.avmedia.gshockapi.casio
 
 import org.avmedia.gshockapi.utils.Utils
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The cheap, proven part of the per-connection setup the DW-H5600 family expects:
@@ -151,8 +152,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     suspend fun awaitWatchSetup(timeoutMs: Long = watchSetupWaitMs): Boolean {
         awaitIdle()
         if (watchSetupDone) return true
-        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
-            while (!watchSetupDone) kotlinx.coroutines.delay(100)
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs.milliseconds) {
+            while (!watchSetupDone) kotlinx.coroutines.delay(100.milliseconds)
             true
         } ?: false
     }

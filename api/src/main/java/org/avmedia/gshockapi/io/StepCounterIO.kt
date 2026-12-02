@@ -17,6 +17,8 @@ import java.time.LocalDateTime
 @RequiresApi(Build.VERSION_CODES.O)
 object StepCounterIOFunctional {
     private const val HEADER_SIZE = 6
+    private const val DRSP_START_COMMAND = 0x00
+    private const val DRSP_CATEGORY_EXERCISE = 0x11
     private const val ACTIVITY_RECORD_SIZE = 10
     private const val SENTINEL_BUCKET_VALUE = 0xFFFE
     private const val SENTINEL_DAILY_VALUE = -2 // 0xFFFFFFFE
@@ -32,6 +34,19 @@ object StepCounterIOFunctional {
     private const val PENDING_DISTANCE_OFFSET = 392
     private const val BCD_TOTAL_OFFSET = 396
     private const val PACKET_HEADER_MARKER = 0x26
+
+    fun announcedActivityLength(data: ByteArray): Int? {
+        if (data.size < 5 ||
+            (data[0].toInt() and 0xFF) != DRSP_START_COMMAND ||
+            (data[1].toInt() and 0xFF) != DRSP_CATEGORY_EXERCISE
+        ) {
+            return null
+        }
+
+        return (data[2].toInt() and 0xFF) or
+            ((data[3].toInt() and 0xFF) shl 8) or
+            ((data[4].toInt() and 0xFF) shl 16)
+    }
 
     fun parse(payload: ByteArray): StepCounterData? {
         if (payload.isEmpty() || (payload[0].toInt() and 0xFF) != PACKET_HEADER_MARKER) {
@@ -256,6 +271,8 @@ object StepCounterIO {
     suspend fun request(peek: Boolean = true): StepCounterData = one.request(peek)
 
     fun onDrspReceived(data: ByteArray) = one.onDrspReceived(data)
+
+    fun onDrspReceived(data: String) = one.onDrspReceived(data)
 
     fun onReceived(data: String) = one.onReceived(data)
 }

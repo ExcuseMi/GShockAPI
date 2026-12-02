@@ -28,7 +28,7 @@ class WriteNotConfirmed(message: String) : Exception(message)
  * 1. read the current frame of request [code];
  * 2. the caller changes only the decoded fields, and says which frame bytes it may touch ([touched]);
  * 3. any other byte that differs stops the write;
- * 4. write, wait [settle], read again, and compare the whole frame with what was written.
+ * 4. write, wait [settle], read again, and compare with the expected frame using [matches] (default: the whole frame).
  * A read-back is only a safety check after the write result: no answer to it is not a failure ([SettingWriteResult.Written]);
  * a different value is reported once and never retried. A write without a write result is no refusal either: the
  * read-back decides (the same value: done, another value: not kept, no answer: [SettingWriteResult.Unconfirmed]).

@@ -91,7 +91,7 @@ internal class LinkSettingWire(private val link: WatchLink) : SettingLink {
  */
 class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     companion object {
-        private const val TRIES = 3
+        private const val TRIES = 1
 
         /** The alarm frames (0x15, 0x16) and the cache key of their read ([LinkAlarms]). */
         private val ALARM_CODES = setOf(0x15, 0x16)
@@ -143,8 +143,8 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     // Seams for unit tests (a fake watch); production values below.
     @Volatile var link: SettingLink = linkWire
     var tryTimeoutMs = 3_000L
-    var retryBaseDelayMs = 400L
-    var settleMs = 1_000L
+    var retryBaseDelayMs = 0L
+    var settleMs = 0L
 
     /** How long a read waits for its request to go out (behind other jobs) before the wait for its answer starts. */
     var queueWaitMs = 30_000L
@@ -298,9 +298,14 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     /**
      * Read, change only [touched] bytes, write (the write result must be OK), read back and compare, serialized per code.
      * [change] gets a fresh copy of the frame and returns the frame to write, or null (refused) / an equal frame (no write).
+     * [matches] decides the read-back (default: the whole frame equals the one written).
      */
-    suspend fun modifySafe(code: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?): SettingWriteResult =
-        withLock(code) { safeWriter().update(code, touched) { change(it.copyOf()) } }
+    suspend fun modifySafe(
+        code: Int,
+        touched: Set<Int>,
+        matches: (back: ByteArray, expected: ByteArray) -> Boolean = { back, expected -> back.contentEquals(expected) },
+        change: (ByteArray) -> ByteArray?,
+    ): SettingWriteResult = withLock(code) { safeWriter().update(code, touched, matches = matches) { change(it.copyOf()) } }
 
     /** [modifySafe] for a frame the watch answers differently from the one written ([expectedBack]), compared by [matches]. */
     suspend fun modifySafe(

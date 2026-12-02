@@ -70,6 +70,8 @@ class LinkIO internal constructor(private val link: WatchLink) {
         CHARACTERISTICS.CASIO_SETTING_FOR_BASIC.code to settings::onReceived,
         CHARACTERISTICS.CASIO_SETTING_FOR_BLE.code to timeAdjustment::onReceived,
         CHARACTERISTICS.CASIO_ACTIVITY_RECORD.code to stepCounter::onReceived,
+        // The data response that announces the activity record's length (`00 11 len`).
+        0x00 to { d: String -> stepCounter.onDrspReceived(d) },
         CHARACTERISTICS.ERROR.code to ::onError,
         CHARACTERISTICS.FIND_PHONE.code to ::onRunActions,
         // A time mode answer: nothing to do (as the single-watch UnknownIO).

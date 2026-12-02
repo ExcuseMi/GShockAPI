@@ -48,9 +48,14 @@ class LinkStepCounter internal constructor(private val link: WatchLink) {
 
     /** The data response of this link's watch: the length of the record it is about to send. */
     fun onDrspReceived(data: ByteArray) {
-        if (data.size < 5 || data[1].toInt() and 0xFF != DRSP_CATEGORY_EXERCISE || data[0].toInt() != 0x00) return
-        val length = (data[2].toInt() and 0xFF) or ((data[3].toInt() and 0xFF) shl 8) or ((data[4].toInt() and 0xFF) shl 16)
+        val length = StepCounterIOFunctional.announcedActivityLength(data) ?: return
         synchronized(this) { read?.expectedLength = length }
+    }
+
+    /** [onDrspReceived] for a frame as the dispatcher gives it ("00 11 ..."). */
+    fun onDrspReceived(data: String) {
+        val bytes = runCatching { Utils.byteArrayOfIntArray(Utils.toIntArray(data).toIntArray()) }.getOrNull() ?: return
+        onDrspReceived(bytes)
     }
 
     fun onReceived(data: String) {

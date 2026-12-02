@@ -34,10 +34,16 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
     }
 
     /** Checked read-modify-write of the [touched] bytes; returns the packet before the change. */
-    private suspend fun modifyChecked(code: Int, touched: Set<Int>, size: Int = PACKET_SIZE, transform: (IntArray) -> IntArray?): IntArray {
+    private suspend fun modifyChecked(
+        code: Int,
+        touched: Set<Int>,
+        size: Int = PACKET_SIZE,
+        matches: (back: ByteArray, expected: ByteArray) -> Boolean = { back, expected -> back.contentEquals(expected) },
+        transform: (IntArray) -> IntArray?,
+    ): IntArray {
         checkSupported()
         var before: IntArray? = null
-        val result = link.rawSettings.modifySafe(code, touched) { frame ->
+        val result = link.rawSettings.modifySafe(code, touched, matches) { frame ->
             val p = IntArray(frame.size) { frame[it].toInt() and 0xFF }
             checkPacket(code, p, size)
             before = p.copyOf()
@@ -155,9 +161,16 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
     suspend fun setBasicSettings(settings: JSONObject) {
         val info = link.watchInfo.info
         val fields = settings.keys().asSequence().associateWith { key -> settings.opt(key).takeUnless { settings.isNull(key) } }
-        modifyChecked(BASIC_SETTINGS_CODE, SettingsIOFunctional.OWNED_BYTES, info.settingsSize) { packet ->
-            SettingsIOFunctional.applyTo(packet, fields, info)
-        }
+        // The read-back must hold the fields written; other bits the watch changes by itself meanwhile do not fail it.
+        modifyChecked(
+            BASIC_SETTINGS_CODE,
+            SettingsIOFunctional.OWNED_BYTES,
+            info.settingsSize,
+            matches = { back, expected ->
+                back.size == expected.size &&
+                    SettingsIOFunctional.matchesFields(IntArray(back.size) { back[it].toInt() and 0xFF }, fields, info)
+            },
+        ) { packet -> SettingsIOFunctional.applyTo(packet, fields, info) }
     }
 
     internal companion object {

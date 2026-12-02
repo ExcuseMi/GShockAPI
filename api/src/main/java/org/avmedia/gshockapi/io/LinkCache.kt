@@ -9,12 +9,20 @@ class LinkCache internal constructor() {
 
     @Volatile private var state = State()
 
+    /**
+     * Every change of the cache goes through here: it is written from several coroutines at once (settings reads, a
+     * LifeLog result, a connection that clears it), and a plain read-copy-write of [state] loses entries.
+     */
+    private fun update(transform: (State) -> State) {
+        synchronized(this) { state = transform(state) }
+    }
+
     fun clear() {
-        state = state.copy(cache = emptyMap())
+        update { it.copy(cache = emptyMap()) }
     }
 
     fun remove(key: String) {
-        state = state.copy(cache = state.cache - key.uppercase())
+        update { it.copy(cache = it.cache - key.uppercase()) }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -23,15 +31,8 @@ class LinkCache internal constructor() {
         compute: suspend (String) -> T,
     ): T =
         when {
-            state.cacheOff ->
-                compute(key).also { value ->
-                    state = state.copy(cache = state.cache + (key.uppercase() to value))
-                }
-
-            else ->
-                state.cache[key.uppercase()]?.let { it as T } ?: compute(key).also { value ->
-                    state = state.copy(cache = state.cache + (key.uppercase() to value))
-                }
+            state.cacheOff -> compute(key).also { value -> put(key, value) }
+            else -> state.cache[key.uppercase()]?.let { it as T } ?: compute(key).also { value -> put(key, value) }
         }
 
     fun set(
@@ -46,8 +47,12 @@ class LinkCache internal constructor() {
         key: String,
         value: Any,
     ) {
-        state = state.copy(cache = state.cache + (key.uppercase() to value))
+        update { it.copy(cache = it.cache + (key.uppercase() to value)) }
     }
+
+    /** The cached value, or null when there is none (a new connection clears the cache). */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> getOrNull(key: String): T? = state.cache[key.uppercase()] as T?
 
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> get(key: String): T =

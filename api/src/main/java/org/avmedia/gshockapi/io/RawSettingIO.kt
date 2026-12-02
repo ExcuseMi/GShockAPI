@@ -43,8 +43,12 @@ object RawSettingIO {
 
     fun onReceived(data: String) = settings.onReceived(data)
 
-    suspend fun modifySafe(code: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?): SettingWriteResult =
-        settings.modifySafe(code, touched, change)
+    suspend fun modifySafe(
+        code: Int,
+        touched: Set<Int>,
+        matches: (back: ByteArray, expected: ByteArray) -> Boolean = { back, expected -> back.contentEquals(expected) },
+        change: (ByteArray) -> ByteArray?,
+    ): SettingWriteResult = settings.modifySafe(code, touched, matches, change)
 
     fun safeWriter(read: suspend (Int) -> ByteArray? = { settings.readFrame(it, fresh = true) }): SafeSettingWrite = settings.safeWriter(read)
 

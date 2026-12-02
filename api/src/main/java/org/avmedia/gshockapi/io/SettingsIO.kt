@@ -89,8 +89,10 @@ object SettingsIOFunctional {
             if (info.hasAutoLight) {
                 settings.autoLight = settingArray[1] and MASK_AUTO_LIGHT_OFF == 0
             }
-            settings.powerSavingMode = settingArray[1] and POWER_SAVING_MODE == 0
-            if (info.findButtonUserDefined) { // DnD is usually on watches with user defined buttons
+            if (info.hasPowerSavingMode) {
+                settings.powerSavingMode = settingArray[1] and POWER_SAVING_MODE == 0
+            }
+            if (info.hasDoNotDisturb) {
                 settings.DnD = settingArray[1] and DO_NOT_DISTURB_OFF == 0
             }
 
@@ -176,11 +178,11 @@ object SettingsIOFunctional {
             }
         }
 
-        if (settings.get("powerSavingMode") == false) {
+        if (info.hasPowerSavingMode && settings.get("powerSavingMode") == false) {
             arr[1] = (arr[1] or POWER_SAVING_MODE.toByte())
         }
 
-        if (info.findButtonUserDefined) {
+        if (info.hasDoNotDisturb) {
             if (settings.get("DnD") == false) {
                 arr[1] = (arr[1] or DO_NOT_DISTURB_OFF.toByte())
             }
@@ -264,8 +266,9 @@ object SettingsIOFunctional {
             bool("hourlyChime")?.let { flag(12, CHIME, it) }
         }
         if (info.hasAutoLight) bool("autoLight")?.let { flag(1, MASK_AUTO_LIGHT_OFF, !it) }
-        bool("powerSavingMode")?.let { flag(1, POWER_SAVING_MODE, !it) }
-        if (info.findButtonUserDefined) bool("DnD")?.let { flag(1, DO_NOT_DISTURB_OFF, !it) }
+        if (info.hasPowerSavingMode) bool("powerSavingMode")?.let { flag(1, POWER_SAVING_MODE, !it) }
+        if (info.hasDoNotDisturb) bool("DnD")?.let { flag(1, DO_NOT_DISTURB_OFF, !it) }
+
         // Byte 2: bit 0 is the long light duration; the other bits stay.
         text("lightDuration")?.let { flag(2, LIGHT_DURATION_LONG, it == "4s" || it == "3s") }
         if (extended && info.hasMultipleFonts) text("font")?.let { flag(8, FONT_CLASSIC_MASK, it == "Classic") }
@@ -286,6 +289,13 @@ object SettingsIOFunctional {
         }
         return out
     }
+
+    /** True when [frame] already contains every supported setting supplied in [settings]. */
+    internal fun matchesFields(
+        frame: IntArray,
+        settings: Map<String, Any?>,
+        info: WatchInfo.ModelInfo,
+    ): Boolean = applyTo(frame, settings, info).contentEquals(frame)
 
     /**
      * Pure command builder: Creates fetch command for settings.
