@@ -105,6 +105,13 @@ object Keys {
     /** World city [index] (0 first) as the watch sent it (`WatchApi.getWorldCities`). */
     fun worldCity(index: Int): Key<String> = Key.of("$WORLD_CITIES.$index", writable = false)
 
+    /**
+     * Sets world time cities (slot 1 first; the home city stays the time sync's): the watch's DST state, DST setting and
+     * name of each, read back. Only where [WorldCityWrite.slots] is above 0; elsewhere Unsupported.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WORLD_CITY_SET: Key<List<WorldCity>> = Key("$WORLD_CITIES.set", List::class.java as Class<List<WorldCity>>)
+
     const val LIFELOG_ID = "lifelog"
     const val DST = "time.dst"
     const val WORLD_CITIES = "time.world_cities"

@@ -32,6 +32,15 @@ interface WatchConnection {
         matches: (back: ByteArray, expected: ByteArray) -> Boolean = { back, expected -> back.contentEquals(expected) },
         change: (ByteArray) -> ByteArray?,
     ): SettingWriteResult
+
+    /** The answer to the request [request] (`1F 02`), code first, never an older one; null when none. Default: no such read here. */
+    suspend fun readFrame(request: ByteArray): ByteArray? = null
+
+    /** [frame] written as it is; true when the watch confirmed the write. Default: no such write here. */
+    suspend fun writeFrame(frame: ByteArray): Boolean = false
+
+    /** Runs [block] while no time sync runs on this watch (its DST and city frames stay as [block] leaves them). */
+    suspend fun <T> withTimeFrames(block: suspend () -> T): T = block()
 }
 
 /**
@@ -69,4 +78,21 @@ class LinkConnection(private val link: WatchLink) : WatchConnection {
         link.checkTracked()
         return link.rawSettings.modifySafe(code, touched, expectedBack, matches, change)
     }
+
+    override suspend fun readFrame(request: ByteArray): ByteArray? {
+        link.checkTracked()
+        if (request.size < 2) return readFrame(request.first().toInt() and 0xFF)
+        val sub = request[1]
+        return link.rawSettings.read(request.copyOf(), fresh = true) { it.size > 1 && it[1] == sub }.frame
+    }
+
+    /** Written on the link; the time code's kept answer of that register ("1F02") is dropped, so its next read asks the watch. */
+    override suspend fun writeFrame(frame: ByteArray): Boolean {
+        link.checkTracked()
+        val ok = link.rawSettings.link.sendChecked(frame.copyOf())
+        if (frame.size >= 2) link.cache.remove("%02X%02X".format(frame[0].toInt() and 0xFF, frame[1].toInt() and 0xFF))
+        return ok
+    }
+
+    override suspend fun <T> withTimeFrames(block: suspend () -> T): T = link.time.exclusive(block)
 }

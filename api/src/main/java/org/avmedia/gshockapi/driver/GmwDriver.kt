@@ -54,6 +54,11 @@ open class GmwDriver(file: DataFile) : DataDriver(file) {
                 @Suppress("UNCHECKED_CAST")
                 LinkKeys.code(key) { api.setEvents(ArrayList(value as List<Event>)) }
             }
+            // World time cities: the watch's DST state, DST setting and name of each, read back.
+            Keys.WORLD_CITY_SET -> {
+                @Suppress("UNCHECKED_CAST")
+                WorldCityWrite.write(conn, file, value as List<WorldCity>)
+            }
             else -> super.set(conn, key, value)
         }
     }

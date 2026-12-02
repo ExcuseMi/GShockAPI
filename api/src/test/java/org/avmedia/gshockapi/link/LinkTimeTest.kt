@@ -380,4 +380,31 @@ class LinkTimeTest {
         assertTrue("ended with $failed", failed is org.avmedia.gshockapi.io.TimeReadFailed)
         assertTrue(failed!!.message.orEmpty(), failed.message.orEmpty().startsWith("read 1F01: no answer within"))
     }
+
+    /**
+     * A world city frame through the link's connection: its read asks the watch with the two-byte request and takes only
+     * that clock's answer; its write drops the time code's kept answer, so the time sync never writes the old city back.
+     */
+    @Test fun aWorldCityFrameOnTheLinkIsReadFreshAndDropsTheKeptAnswer(): Unit = runBlocking {
+        val gattA = FakeGatt()
+        val a = readyLink(links, "A", gattA)
+        // Through the link's dispatcher, as the manager hands an answer over.
+        answering(a, gattA) { _, frame ->
+            replies[frame[0].toInt() and 0xFF]?.takeIf { frame.size == 2 }?.format(frame[1].toInt() and 0xFF)
+        }
+        val conn = org.avmedia.gshockapi.driver.LinkConnection(a)
+        assertEquals("1F 01 54 4F 4B 59 4F 00 00 00 00 00 00 00 00 00 00 00 00 00", withTimeout(3_000) { a.time.requestWorldCities(1) })
+        val read = withTimeout(5_000) { conn.readFrame(byteArrayOf(0x1F, 0x02)) }
+        assertEquals(0x02, read!![1].toInt())
+        assertTrue(gattA.writes().toString(), gattA.writes().contains("w 1F 02"))
+        val frame = org.avmedia.gshockapi.driver.WorldCityFrames.cityName(1,
+            org.avmedia.gshockapi.driver.WorldCityFrames.place(org.avmedia.gshockapi.driver.WorldCity(1, "Paris", "Europe/Paris"), java.time.Instant.now())!!)
+        assertTrue(withTimeout(5_000) { conn.writeFrame(frame) })
+        assertTrue(gattA.writes().toString(), gattA.writes().any { it.startsWith("w 1F 01 50 41 52 49 53") })
+        val before = gattA.writes().count { it == "w 1F 01" }
+        withTimeout(3_000) { a.time.requestWorldCities(1) }
+        assertEquals("asked the watch again", before + 1, gattA.writes().count { it == "w 1F 01" })
+        // The time sync's lock is free again after a city write.
+        assertEquals("x", withTimeout(3_000) { conn.withTimeFrames { "x" } })
+    }
 }

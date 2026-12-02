@@ -126,6 +126,9 @@ class LinkTime internal constructor(private val link: WatchLink) {
 
     private val setLock = Mutex()
 
+    /** Runs [block] while no time sync runs on this link: a world city write never meets the sync's reads and writes. */
+    internal suspend fun <T> exclusive(block: suspend () -> T): T = setLock.withLock { block() }
+
     /**
      * The DST, world city or home time values, then the time: what a time sync writes. One at a time on a link (the
      * setup's and the app's came together at a connection). It ends when the time write's result came, or with
