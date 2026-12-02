@@ -20,6 +20,8 @@ class LinkDispatcher internal constructor(private val link: WatchLink) {
      * known). [protocol]: this link's own model's, unless a test names one.
      */
     fun onReceived(data: String, protocol: WatchProtocol = link.watchInfo.info.protocol, source: UUID? = null) {
+        // A GMW-B5000 watch status transfer that runs takes its watch's 0023 and 0024 notifications (none otherwise).
+        if (link.transfers.watchStatus.offer(data, source)) return
         // The answer to a settings read that waits goes to that read; everything else is dispatched as usual.
         if (link.rawSettings.offer(data)) return
         val key = protocol.linkKey(link, data, source) ?: return

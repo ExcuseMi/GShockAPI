@@ -148,7 +148,25 @@ class WatchApi internal constructor(private val link: WatchLink) {
         link.io.status.requestCondition(protocol.getWatchConditionRequest())
 
     @Deprecated("Use the watch's driver", ReplaceWith("watch.get(Keys.BATTERY)", "org.avmedia.gshockapi.driver.Keys"), DeprecationLevel.WARNING)
-    suspend fun getBatteryLevel(): Int = protocol.getBatteryLevel(link)
+    suspend fun getBatteryLevel(): Int =
+        if (isGmwB5000) link.transfers.watchStatus.battery { protocol.getBatteryLevel(link) }.percent else protocol.getBatteryLevel(link)
+
+    // GMW-B5000 family
+
+    /** This watch is of the GMW-B5000 family (`gmw.json`; not the GMW-BZ5000). */
+    val isGmwB5000: Boolean get() = org.avmedia.gshockapi.io.GmwB5000.matches(link.watchInfo.name)
+
+    /** The last battery read of a GMW-B5000 family watch on this link, with its source (watch status or 0x28); null before one. */
+    val lastGmwBattery: org.avmedia.gshockapi.io.GmwBattery? get() = link.transfers.watchStatus.lastBattery
+
+    /** A fresh watch status transfer (GMW-B5000 family): its raw answer, battery bars and time stamp, or why it failed. */
+    suspend fun readWatchStatus(): org.avmedia.gshockapi.io.LinkGmwStatus.Read = link.transfers.watchStatus.read()
+
+    /** The GMW-B5000 family's fact checks on this watch: the raw 28, the watch status, 18, the 1D frames, 11 and 20. */
+    suspend fun gmwProbe(): org.avmedia.gshockapi.io.GmwProbe.Result = org.avmedia.gshockapi.io.GmwProbe.run(link)
+
+    /** The countdown timer's state in this watch's last `18` answer (byte 7), read-only; null when none said it. */
+    val timerStatus: org.avmedia.gshockapi.io.TimerStatus? get() = link.io.timer.status
 
     suspend fun getWatchTemperature(): Int = protocol.getWatchTemperature(link)
 
