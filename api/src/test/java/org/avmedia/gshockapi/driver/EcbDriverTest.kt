@@ -13,7 +13,8 @@ import org.junit.Test
 class EcbDriverTest : StandardGolden(NAMES, "ecb", Drivers.ECB_FILE) {
     companion object {
         val NAMES = listOf(
-            "ECB-10", "ECB-20", "ECB-2000", "ECB-2200", "ECB-2300", "ECB-30", "ECB-40", "ECB-500", "ECB-800", "ECB-S10", "ECB-S100",
+            // ECB-2000, ECB-2200, ECB-2300 and ECB-S10 are GENERIC in the model table (upstream 8b51aa5): no file of their own.
+            "ECB-10", "ECB-20", "ECB-30", "ECB-40", "ECB-500", "ECB-800", "ECB-S100",
         ).map { "CASIO $it" }
     }
 

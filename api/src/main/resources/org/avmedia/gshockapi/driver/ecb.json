@@ -10,14 +10,10 @@
   "models": [
     { "name": "ECB-10", "note": "WatchInfo model ECB." },
     { "name": "ECB-20", "note": "WatchInfo model ECB." },
-    { "name": "ECB-2000", "note": "WatchInfo model ECB." },
-    { "name": "ECB-2200", "note": "WatchInfo model ECB." },
-    { "name": "ECB-2300", "note": "WatchInfo model ECB." },
     { "name": "ECB-30", "note": "WatchInfo model ECB." },
     { "name": "ECB-40", "note": "WatchInfo model ECB." },
     { "name": "ECB-500", "note": "WatchInfo model ECB." },
     { "name": "ECB-800", "note": "WatchInfo model ECB." },
-    { "name": "ECB-S10", "note": "WatchInfo model ECB." },
     { "name": "ECB-S100", "note": "WatchInfo model ECB." }
   ],
   "facts": {
