@@ -114,6 +114,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         /** How many index announcements and ENDs came: a block ack is sent again only when none came since the watch's `07`. */
         @Volatile var nextBlockFrames = 0
 
+        /**
+         * The [nextBlockFrames] count whose block ack was armed to be sent again: once per block. The watch answers that ack
+         * with a `07` of its own, which arms nothing more.
+         */
+        var ackResentFor = -1
+
+        /** The timer of the block ack sent again; cancelled when the attempt ends. */
+        var ackResend: kotlinx.coroutines.Job? = null
+
         /** The writes the watch's messages ask for, sent by the job in this order; null: the attempt ended. */
         val outbox = Channel<H5600Write?>(Channel.UNLIMITED)
         val finished = CompletableDeferred<Unit>()
@@ -132,6 +141,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
         /** No frame for the stall limit: the attempt ended. */
         @Volatile var stalled = false
+
+        /** The attempt's time limit ([OVERALL_TIMEOUT_MS]) ran out. */
+        @Volatile var timedOut = false
 
         /**
          * Why the block that just ended was not confirmed to the watch: a chunk checksum did not match. The attempt ended
@@ -415,6 +427,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 } finally {
                     watchdog.cancel()
                 }
+            if (!completed) {
+                // The attempt is over: its timers stop (before, a block ack sent again ran on after the read had ended).
+                transfer.timedOut = true
+                synchronized(lock) { finish(transfer) }
+            }
             outcome = when {
                 transfer.lost -> "link lost"
                 transfer.refusedReason != null -> "refused"
@@ -433,7 +450,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 when {
                     transfer.refusedReason != null -> refused(transfer.refusedReason!!)
                     transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true)
-                    transfer.damagedBlock != null || transfer.stalled -> afterStall(transfer, stepGoal)
+                    // Timed out: like a stall, only the confirmed blocks are kept; the rest stays on the watch.
+                    transfer.damagedBlock != null || transfer.stalled || transfer.timedOut -> afterStall(transfer, stepGoal)
                     else -> null
                 }
             if (outcome != "done") {
@@ -498,6 +516,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             setupWaiting = false
             val line = synchronized(lock) {
                 active = null
+                // Nothing of this attempt runs on after it.
+                transfer.finished.complete(Unit)
+                transfer.ackResend?.cancel()
                 if (transfer.lost) outcome = "link lost"
                 phases.line(System.currentTimeMillis(), outcome, linkBefore, link.gatt.connectionIntervalMs(), latencyBefore = latencyBefore, latencyAfter = link.gatt.connectionLatency())
             }
@@ -597,8 +618,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         }
         val damaged = transfer.damagedBlock
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-            if (damaged != null) "LifeLog attempt ended: $damaged, the block is not confirmed ($blocks blocks confirmed before)"
-            else "LifeLog attempt ended: no frame from the watch for ${stallMs / 1000} s ($blocks blocks confirmed before)",
+            when {
+                damaged != null -> "LifeLog attempt ended: $damaged, the block is not confirmed ($blocks blocks confirmed before)"
+                transfer.stalled -> "LifeLog attempt ended: no frame from the watch for ${stallMs / 1000} s ($blocks blocks confirmed before)"
+                else -> "LifeLog attempt ended: its ${OVERALL_TIMEOUT_MS / 1000} s ran out ($blocks blocks confirmed before)"
+            },
         )
         if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
         val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
@@ -780,7 +804,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         // After a damaged block the attempt is over: nothing more is confirmed or answered.
         if (transfer.damagedBlock != null) return
         val bytes = h5600Bytes(hex)
-        transfer.lastActivityMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        // The watch's own convoy `07` in the data phase is no progress: it waits for a block ack. Counted as activity, its
+        // answers to the ack sent again kept the stall limit from ending a stuck attempt (0.1.263: 3 minutes, to the
+        // attempt's time limit, instead of 20 s).
+        if (!(channel == H5600Channel.CONVOY && bytes.firstOrNull() == KIND_7 && transfer.sync.isTransferring)) transfer.lastActivityMs = now
         var inData = false
         val (writes, nowDone) =
             synchronized(lock) {
@@ -838,7 +866,6 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 inData = wasInData
                 val next = transfer.sync.onMessage(channel, bytes)
                 transfer.phases?.let { p ->
-                    val now = transfer.lastActivityMs
                     if (wasPolling && !transfer.sync.isPolling && transfer.sync.refusedReason == null) p.ready(now)
                     if (!wasInData && transfer.sync.isTransferring) p.dataStarts(now)
                     if (transfer.sync.isFinished) p.ended(now)
@@ -855,17 +882,23 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         synchronized(lock) {
             for (write in writes) {
                 // Only the answers of the data phase are timed (not the START that opens it).
-                if (inData) transfer.askedAt[write] = transfer.lastActivityMs
+                if (inData) transfer.askedAt[write] = now
                 transfer.outbox.trySend(write)
             }
             if (nowDone) finish(transfer)
         }
     }
 
-    /** The watch's own convoy `07`: no next block (an announcement or END) within [ackResendMs] sends the block ack once more. */
+    /**
+     * The watch's own convoy `07`: no next block (an announcement or END) within [ackResendMs] sends the block ack once more,
+     * once per block. The watch answers that ack with another `07`, which must not arm it again: in 0.1.263 each answer did,
+     * and two such loops sent the ack every 3 s for 3 minutes. Called under [lock].
+     */
     private fun resendAckLater(transfer: Transfer) {
         val seen = transfer.nextBlockFrames
-        scope.launch {
+        if (transfer.ackResentFor == seen || transfer.finished.isCompleted) return
+        transfer.ackResentFor = seen
+        transfer.ackResend = scope.launch {
             delay(ackResendMs)
             if (transfer.finished.isCompleted || transfer.nextBlockFrames != seen) return@launch
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog: no next block ${ackResendMs} ms after the watch's 07, block ack sent again")
