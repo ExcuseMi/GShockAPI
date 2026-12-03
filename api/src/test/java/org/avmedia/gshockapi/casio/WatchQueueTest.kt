@@ -199,7 +199,7 @@ class WatchQueueTest {
     }
 
     @Test fun aReadOfAWriteOnlyCodeNeverReachesTheRadio() = runBlocking {
-        assertFalse(queue.enqueue(GetSetMode.GET, b(0x25)).await().ok)
+        assertFalse(queue.enqueue(GetSetMode.GET, b(0x09)).await().ok)
         assertTrue(transport.sent.isEmpty())
     }
 

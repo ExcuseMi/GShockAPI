@@ -112,8 +112,7 @@ object CommandTable {
         listOf(
             writeOnly(0x00, "link loss alert level"),
             writeOnly(0x01, "find me, app to watch"),
-            // Read: tried by the app's watch time check; a watch without it answers FF.
-            rw(0x09, "current time", ReadSpec(), process = LongProcess.TIME_EXCHANGE),
+            writeOnly(0x09, "current time", LongProcess.TIME_EXCHANGE),
             CommandSpec(0x0A, "find phone (watch to app)", unsolicited = true),
             readOnly(0x10, "kind of connection", min = 8),
             rw(0x11, "ble setting", ReadSpec(minValue = 11)),

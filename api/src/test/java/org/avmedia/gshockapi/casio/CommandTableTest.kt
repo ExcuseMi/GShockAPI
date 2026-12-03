@@ -37,7 +37,7 @@ class CommandTableTest {
     }
 
     @Test fun writeOnlyAndNotificationOnlyCodes() {
-        for (code in listOf(0x25, 0x49)) {
+        for (code in listOf(0x09, 0x25, 0x49)) {
             val s = CommandTable.spec(code)!!
             assertNull("0x%02X is never read".format(code), s.read)
             assertNotNull(s.write)
