@@ -207,7 +207,8 @@ class RawSettingIOTest {
         fun offered(data: String): Boolean {
             var taken = false
             link.onRequest = { taken = RawSettingIO.offer(data) }
-            runBlocking { RawSettingIO.read(byteArrayOf(0x41), 100) }
+            // Fresh: each its own request (a read just after another of the same code takes its answer).
+            runBlocking { RawSettingIO.read(byteArrayOf(0x41), 100, fresh = true) }
             return taken
         }
         assertTrue(offered("0x41 01"))

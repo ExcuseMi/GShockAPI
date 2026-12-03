@@ -1,0 +1,169 @@
+package org.avmedia.gshockapi.link
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.avmedia.gshockapi.casio.ConnectionKeepAlive
+
+/**
+ * The short connection interval while work runs on one link (a time sync, settings reads and writes, a health read),
+ * counted: the first holder asks the phone for its high priority, the last one lets go and, [graceMs] later with no new
+ * holder, the link is let back. Back means the power-saving priority, and only while the link still reports a short
+ * interval (or none): a watch that already went back to its own long interval (390 ms) is left there, since any ask
+ * would shorten it again. Never high while idle.
+ *
+ * Each held stretch is one sync: its reads, the reads that needed no request of their own (another reader's answer) and
+ * its writes are counted, and at its end one line goes to the log and to [SyncReport.burstSink].
+ */
+class LinkSpeedHold internal constructor(
+    private val gatt: () -> LinkGatt,
+    private val scope: CoroutineScope,
+    private val watch: () -> String = { "" },
+    private val graceMs: Long = GRACE_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = { ConnectionKeepAlive.log(it) },
+) {
+    /** One held stretch, as it ended. [durationMs]: from the first hold to the last release (the grace left out). */
+    data class Burst(
+        val watch: String,
+        val what: String,
+        val startedMs: Long,
+        val durationMs: Long,
+        val reads: Int,
+        val saved: Int,
+        val writes: Int,
+        val intervalMs: Double?,
+    ) {
+        /** "settings read: 9 reads (4 more answered without a request), 1 writes in 1.3 s; link 15 ms" */
+        fun summary(): String {
+            val saving = if (saved > 0) " ($saved more answered without a request)" else ""
+            val link = if (intervalMs == null) "interval unknown" else String.format(java.util.Locale.US, "%.0f ms", intervalMs)
+            return String.format(java.util.Locale.US, "%s: %d reads%s, %d writes in %.1f s; link %s", what, reads, saving, writes, durationMs / 1000.0, link)
+        }
+
+        fun text(): String = "Link sync ($what): " + summary().removePrefix("$what: ")
+    }
+
+    private var holders = 0
+    private var releaser: Job? = null
+    private var high = false
+    private var askedAt = 0L
+
+    /** The stretch that runs: counts, start, last release, what started it. */
+    private var what = ""
+    private var startedMs = 0L
+    private var lastReleaseMs = 0L
+    private var reads = 0
+    private var saved = 0
+    private var writes = 0
+
+    /** Counts the held stretches: an answer kept during one is good for the rest of it ([sameStretch]). */
+    @Volatile var stretch: Long = 0L
+        private set
+
+    /** The last stretch that ended, null before the first. */
+    @Volatile var last: Burst? = null
+        private set
+
+    /** True while a holder runs or the grace after the last one has not passed. */
+    val held: Boolean get() = synchronized(this) { high }
+
+    /** True while the stretch numbered [n] still runs. */
+    fun sameStretch(n: Long): Boolean = synchronized(this) { high && stretch == n }
+
+    /** Runs [block] holding the short interval; [what] names the work in the log. */
+    suspend fun <T> hold(what: String, block: suspend () -> T): T {
+        acquire(what)
+        try {
+            return block()
+        } finally {
+            release()
+        }
+    }
+
+    fun acquire(what: String) {
+        val ask: Boolean
+        synchronized(this) {
+            holders++
+            releaser?.cancel()
+            releaser = null
+            if (!high) {
+                high = true
+                stretch++
+                this.what = what
+                startedMs = clock()
+                reads = 0; saved = 0; writes = 0
+                ask = true
+            } else {
+                // The watch may have gone back by itself meanwhile (it does about 6 s after a connection): asked again, not
+                // more often than every [REASK_MS].
+                val now = gatt().connectionIntervalMs()
+                ask = now != null && now > TransferLinkSpeed.SHORT_MS && clock() - askedAt >= REASK_MS
+            }
+            if (ask) askedAt = clock()
+        }
+        if (ask) {
+            val now = gatt().connectionIntervalMs()
+            val ok = gatt().requestConnectionSpeed(fast = true)
+            log((if (ok) "Link: short interval asked for the $what" else "Link: the short interval could not be asked for the $what") + " (now ${text(now)})")
+        }
+    }
+
+    fun release() {
+        synchronized(this) {
+            if (holders == 0) return
+            holders--
+            lastReleaseMs = clock()
+            if (holders > 0) return
+            releaser = scope.launch {
+                delay(graceMs)
+                letGo()
+            }
+        }
+    }
+
+    /** One settings read sent during the stretch. */
+    fun onRead() = synchronized(this) { if (high) reads++ }
+
+    /** One settings read answered without a request of its own (it joined the same request, or a fresh answer). */
+    fun onSaved() = synchronized(this) { if (high) saved++ }
+
+    /** One write during the stretch. */
+    fun onWrite() = synchronized(this) { if (high) writes++ }
+
+    private fun letGo() {
+        val burst: Burst
+        synchronized(this) {
+            if (holders > 0 || !high) return
+            high = false
+            releaser = null
+            burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs())
+            last = burst
+        }
+        val now = burst.intervalMs
+        if (now == null || now <= TransferLinkSpeed.SHORT_MS) {
+            val ok = gatt().requestConnectionSpeed(fast = false)
+            log((if (ok) "Link: power-saving interval asked after the $what" else "Link: the power-saving interval could not be asked after the $what") + " (now ${text(now)})")
+        } else {
+            log("Link: back to the watch's own interval after the $what (now ${text(now)}), nothing asked")
+        }
+        // The app words it in its own log when it hears it; the library's log has it otherwise.
+        if (org.avmedia.gshockapi.log.SyncReport.burstSink == null) log(burst.text())
+        org.avmedia.gshockapi.log.SyncReport.burst(burst)
+    }
+
+    private fun text(ms: Double?): String {
+        if (ms == null) return "interval unknown"
+        val latency = gatt().connectionLatency()
+        return String.format(java.util.Locale.US, "%.0f ms", ms) + if (latency == null) "" else ", latency $latency"
+    }
+
+    companion object {
+        /** How long the link stays short after the last holder, so back-to-back work does not flap it. */
+        const val GRACE_MS = 2_000L
+
+        /** The shortest time between two asks for the short interval within one stretch. */
+        const val REASK_MS = 3_000L
+    }
+}

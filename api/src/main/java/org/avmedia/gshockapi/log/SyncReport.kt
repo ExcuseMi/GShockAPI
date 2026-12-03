@@ -16,6 +16,14 @@ object SyncReport {
 
     @Volatile var sink: SyncReportSink? = null
 
+    /** Hears each held stretch of a link as it ends ([org.avmedia.gshockapi.link.LinkSpeedHold]): its reads and duration. */
+    @Volatile var burstSink: ((org.avmedia.gshockapi.link.LinkSpeedHold.Burst) -> Unit)? = null
+
+    /** A failing sink never breaks the link. */
+    fun burst(burst: org.avmedia.gshockapi.link.LinkSpeedHold.Burst) {
+        runCatching { burstSink?.invoke(burst) }.onFailure { Timber.w("SyncReport: the burst sink failed (%s)", it.javaClass.simpleName) }
+    }
+
     /** A failing sink never breaks the sync. */
     fun report(kind: String, ok: Boolean, durationMs: Long, detail: String?) {
         runCatching { sink?.report(kind, ok, durationMs, detail) }.onFailure { Timber.w("SyncReport: the sink failed (%s)", it.javaClass.simpleName) }

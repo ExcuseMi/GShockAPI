@@ -77,6 +77,11 @@ class WatchLink internal constructor(
         transport = WatchTransport { channel, frame ->
             // Each read of 0x28: its answer is told apart from a 0x28 the watch sends by itself.
             if (channel == WatchChannel.READ_REQUEST && frame.size == 1 && frame[0] == org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) conditions.asked()
+            // A write may change any setting: no answer read before it is given again ([LinkRawSettings]).
+            if (channel != WatchChannel.READ_REQUEST && channel != WatchChannel.NOTIFICATION) {
+                rawSettings.forgetAnswers()
+                fast.onWrite()
+            }
             this.gatt.write(channel, frame)
         },
         // The answer lengths of this link's own model.
@@ -116,6 +121,9 @@ class WatchLink internal constructor(
 
     /** The phone's ask for the short connection interval at the points of a transfer (the watch takes it back itself). */
     val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt })
+
+    /** The short interval while work runs on this link, counted, let back after a grace ([LinkSpeedHold]). */
+    val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key })
 
     /** This link's notification texts: its watch's gate (`3D`, the MTU) and one text at a time, held while a transfer runs. */
     val notifications: LinkNotifications = LinkNotifications(this) { transfers.busy }
@@ -270,16 +278,21 @@ class WatchLink internal constructor(
      * the previous one's descriptor write result, then [protocolSetup]. Nothing else writes until it ended.
      */
     fun onGattReady(): Deferred<JobOutcome<Unit>> = jobs.linkUp {
-        val g = gatt
-        val failed = mutableListOf<UUID>()
-        for (uuid in g.notifiable()) if (!g.subscribe(uuid)) failed += uuid
-        failedSubscriptions = failed
-        protocolSetup()
+        // A new link: no answer of the last one is given again.
+        rawSettings.forgetAnswers()
+        fast.hold("connection setup") {
+            val g = gatt
+            val failed = mutableListOf<UUID>()
+            for (uuid in g.notifiable()) if (!g.subscribe(uuid)) failed += uuid
+            failedSubscriptions = failed
+            protocolSetup()
+        }
     }
 
     /** The link dropped (the watch may come back by itself): its jobs wait or end, the next `0x10` answer starts a new setup. */
     fun onGattLost() {
         drops++
+        rawSettings.forgetAnswers()
         notifications.linkEnded()
         jobs.linkDown("The link to the watch was closed.")
         connection.setup.onLinkLost()

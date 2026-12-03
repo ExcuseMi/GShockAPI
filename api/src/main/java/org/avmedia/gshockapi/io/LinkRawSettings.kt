@@ -100,6 +100,12 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** The watch answers a settings read within 10 s. */
         const val READ_TIMEOUT_MS = 10_000L
 
+        /** A reader of the same request within this time after an answer gets that answer, with no request of its own. */
+        const val RECENT_MS = 2_000L
+
+        /** During one held stretch of the link (a sync) an answer is good for the rest of it, up to this long. */
+        const val STRETCH_MAX_MS = 30_000L
+
         private const val LOG_BYTES = 8
 
         /** The codes the MTG family's driver reads, whose answers an MTG may wrap in a 0x28 envelope. */
@@ -141,7 +147,12 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     val linkWire: SettingLink = LinkSettingWire(watchLink)
 
     // Seams for unit tests (a fake watch); production values below.
+    /** Another wire (a test's fake watch) keeps no answer of the last one. */
     @Volatile var link: SettingLink = linkWire
+        set(value) {
+            field = value
+            forgetAnswers()
+        }
     var tryTimeoutMs = 3_000L
     var retryBaseDelayMs = 0L
     var settleMs = 0L
@@ -158,13 +169,57 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** Completes when the request went out, or the read ended: the wait for the answer starts then. */
         val sent = CompletableDeferred<Unit>()
 
+        /** True once the request went out; [generation] is the answers' generation then (a write after it makes the answer old). */
+        @Volatile var wentOut = false
+        @Volatile var generation = -1L
+
         init {
             deferred.invokeOnCompletion { sent.complete(Unit) }
         }
     }
 
+    /** An answer kept for readers of the same request that come soon after ([recent]). */
+    private class Answer(val frame: IntArray, val atMs: Long, val stretch: Long, val generation: Long)
+
     private val lock = Any()
     private var current: Pending? = null
+
+    /** The reads asked for and not ended, by request: a reader of the same request waits for that answer ([attempt]). */
+    private val asked = HashMap<String, Pending>()
+
+    /** The last answer of each request; any write on the link, a new link or a frame of the same code drops them. */
+    private val answers = HashMap<String, Answer>()
+
+    /** Counts what made the kept answers old: a write, a new link. An answer is kept only when no write came while it was asked. */
+    private var generation = 0L
+
+    /** The clock of [recent]; a test seam. */
+    @Volatile var clock: () -> Long = System::currentTimeMillis
+
+    /** Reads sent, and reads that needed no request of their own (joined or recent), since the link was made. */
+    @Volatile var sentCount = 0
+        private set
+    @Volatile var savedCount = 0
+        private set
+
+    /** Every kept answer is old now: a write went out, or the link is new. */
+    fun forgetAnswers() {
+        synchronized(lock) {
+            generation++
+            answers.clear()
+        }
+    }
+
+    /**
+     * The answer to [key] that is still good: taken within [RECENT_MS], or during the held stretch that still runs
+     * ([org.avmedia.gshockapi.link.LinkSpeedHold]) and within [STRETCH_MAX_MS]; [accept] must take it.
+     */
+    private fun recent(key: String, accept: (IntArray) -> Boolean): IntArray? {
+        val a = synchronized(lock) { answers[key]?.takeIf { it.generation == generation } } ?: return null
+        val age = clock() - a.atMs
+        val good = age in 0..RECENT_MS || (age in 0..STRETCH_MAX_MS && watchLink.fast.sameStretch(a.stretch))
+        return if (good && accept(a.frame)) a.frame.copyOf() else null
+    }
     private val sendLock = Mutex()
     private val locks = ConcurrentHashMap<Int, Mutex>()
 
@@ -222,28 +277,82 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     private suspend fun attempt(request: ByteArray, timeoutMs: Long, join: Boolean = true, accept: (IntArray) -> Boolean): IntArray {
         val code = request[0].toInt() and 0xFF
         val key = request.joinToString("") { "%02X".format(it) }
-        // A reader of the same request waits for the answer that is already asked for (never a fresh read).
-        if (join) synchronized(lock) { current?.takeIf { it.key == key && it.deferred.isActive } }?.let { return await(it, timeoutMs, code) }
+        // A reader of the same request takes an answer that just came, or waits for the one already asked for, sent or
+        // still in the queue (never a fresh read: a write starts from its own).
+        if (join) joined(key, code, timeoutMs, accept)?.let { return it }
+        val pending = Pending(key, code, accept)
+        synchronized(lock) { if (asked[key]?.deferred?.isActive != true) asked[key] = pending }
+        try {
+            return watchLink.fast.hold("settings read") { exchange(request, key, code, timeoutMs, join, pending) }
+        } finally {
+            // Readers that joined a read that ended without its request going out make their own.
+            if (pending.deferred.isActive) pending.deferred.completeExceptionally(NoAnswer(code))
+            synchronized(lock) { if (asked[key] === pending) asked.remove(key) }
+        }
+    }
+
+    private suspend fun exchange(request: ByteArray, key: String, code: Int, timeoutMs: Long, join: Boolean, pending: Pending): IntArray {
         watchLink.connection.setup.awaitIdle()
         return sendLock.withLock {
-            val pending = Pending(key, code, accept)
-            synchronized(lock) { current = pending }
-            try {
-                ConnectionKeepAlive.log("read tx " + request.toHex() + " (waits up to ${timeoutMs / 1000} s)")
-                coroutineScope {
-                    // A request the command table refuses, or that could not be sent, ends the read at once.
-                    val sender = launch {
-                        val failure = link.sendRequestChecked(request) { pending.deferred.isActive.also { if (it) pending.sent.complete(Unit) } }
-                        if (failure != null && pending.deferred.completeExceptionally(Failure(failure))) {
-                            ConnectionKeepAlive.log("read 0x%02X failed: %s".format(code, failure))
-                        }
-                    }
-                    try { await(pending, timeoutMs, code) } finally { sender.cancel() }
-                }
-            } finally {
-                synchronized(lock) { if (current === pending) current = null }
+            // The same request may have been answered while this one waited for its turn.
+            val before = if (join) recent(key, pending.accept) else null
+            if (before != null) {
+                saved(code, "answered just before")
+                pending.deferred.complete(before)
+                before
+            } else {
+                send(request, code, timeoutMs, pending)
             }
         }
+    }
+
+    private suspend fun send(request: ByteArray, code: Int, timeoutMs: Long, pending: Pending): IntArray {
+        synchronized(lock) { current = pending }
+        try {
+            ConnectionKeepAlive.log("read tx " + request.toHex() + " (waits up to ${timeoutMs / 1000} s)")
+            return coroutineScope {
+                // A request the command table refuses, or that could not be sent, ends the read at once.
+                val sender = launch {
+                    val failure = link.sendRequestChecked(request) { pending.deferred.isActive.also { if (it) wentOut(pending) } }
+                    if (failure != null && pending.deferred.completeExceptionally(Failure(failure))) {
+                        ConnectionKeepAlive.log("read 0x%02X failed: %s".format(code, failure))
+                    }
+                }
+                try { await(pending, timeoutMs, code) } finally { sender.cancel() }
+            }
+        } finally {
+            synchronized(lock) { if (current === pending) current = null }
+        }
+    }
+
+    private fun wentOut(pending: Pending) {
+        pending.generation = synchronized(lock) { generation }
+        pending.wentOut = true
+        sentCount++
+        watchLink.fast.onRead()
+        pending.sent.complete(Unit)
+    }
+
+    /** The answer for a reader that joins: a recent one, or the one of the same request already asked for; null: read it. */
+    private suspend fun joined(key: String, code: Int, timeoutMs: Long, accept: (IntArray) -> Boolean): IntArray? {
+        recent(key, accept)?.let { saved(code, "answered just before"); return it }
+        val other = synchronized(lock) { asked[key]?.takeIf { it.deferred.isActive } ?: current?.takeIf { it.key == key && it.deferred.isActive } } ?: return null
+        val frame = try {
+            await(other, timeoutMs, code)
+        } catch (e: NoAnswer) {
+            // That read never went out (it ended in the queue): this one asks for itself.
+            if (!other.wentOut) return null
+            throw e
+        }
+        if (!accept(frame)) return null
+        saved(code, "joined the same request")
+        return frame
+    }
+
+    private fun saved(code: Int, how: String) {
+        savedCount++
+        watchLink.fast.onSaved()
+        ConnectionKeepAlive.log("read 0x%02X: %s, no request of its own".format(code, how))
     }
 
     private suspend fun await(pending: Pending, timeoutMs: Long, code: Int): IntArray {
@@ -268,8 +377,13 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
      * returns false for everything else, which then goes to the library as usual.
      */
     fun offer(data: String): Boolean {
-        val pending = synchronized(lock) { current } ?: return false
+        val pending = synchronized(lock) { current }
         val wire = runCatching { Utils.toIntArray(data).toIntArray() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
+        if (pending == null || (wire[0] != pending.code && wire[0] != 0x28 && wire[0] != 0xFF)) {
+            // A frame the watch sent by itself, of a code an answer was kept for: that answer may be old now.
+            forgetCode(wire[0])
+            if (pending == null) return false
+        }
         val ints = unwrapEnvelope(watchLink.watchInfo.info.protocol, data, pending.code)
             ?.also { ConnectionKeepAlive.log("read 0x%02X: 0x28 envelope unwrapped by the AnalogueProtocol rule".format(pending.code)) }
             ?: wire
@@ -283,11 +397,22 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
                 Failure(if (status < 0) "watch refused: no status" else "watch refused: status %02X".format(status)),
             )
         } else if (pending.accept(ints)) {
+            // Kept for readers of the same request soon after, unless a write went out while it was asked.
+            synchronized(lock) {
+                if (pending.wentOut && pending.generation == generation) answers[pending.key] = Answer(ints.copyOf(), clock(), watchLink.fast.stretch, generation)
+            }
             pending.deferred.complete(ints)
             WatchDataTap.setting(watchLink.watchInfo.name, ints, watchLink.key)
         }
         // The connection setup and the button info wait for these codes too: the frame goes on to them as well.
         return !(ints[0] != 0xFF && ints[0] in org.avmedia.gshockapi.casio.ConnectionSetup.WATCHED_CODES)
+    }
+
+    private fun forgetCode(code: Int) {
+        synchronized(lock) {
+            if (answers.isEmpty()) return
+            answers.keys.removeAll { (it.take(2).toIntOrNull(16) ?: -1) == code }
+        }
     }
 
     /** Handler registered in WatchProtocol.dataReceivedHandlers for the codes upstream reads; answers are taken by [offer]. */
@@ -322,6 +447,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
             read = read,
             write = { frame ->
                 Timber.i("RawSettingIO write: ${frame.toHex()}")
+                forgetAnswers()
                 val ok = link.sendChecked(frame)
                 ConnectionKeepAlive.log("write 0x%02X tx %s: %s".format(frame[0].toInt() and 0xFF, frame.toHex(), if (ok) "confirmed" else "no write result"))
                 // The alarms' own read keeps its answer: a slot written here makes it stale (the next read asks the watch).
@@ -337,6 +463,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     /** Writes a full packet (first byte = code) to the watch, not waited for. */
     fun write(packet: IntArray) {
         Timber.i("RawSettingIO write: ${packet.toHex()}")
+        forgetAnswers()
         link.sendPacket(packet)
     }
 }

@@ -137,7 +137,8 @@ class LinkTime internal constructor(private val link: WatchLink) {
     suspend fun set(timeMs: Long? = null, offset: Long? = null) {
         val started = System.currentTimeMillis()
         try {
-            setLock.withLock {
+            // The short interval while it runs: each read and write waits a connection event or two.
+            link.fast.hold("time sync") { setLock.withLock {
                 kotlinx.coroutines.coroutineScope {
                     // The app's clock gets ready (a network time that went stale) while the watch answers the reads.
                     val clockReady = if (timeMs == null) launch { prepareClock() } else null
@@ -158,7 +159,7 @@ class LinkTime internal constructor(private val link: WatchLink) {
                     written.await()
                     failureOf(written)?.let { throw TimeSyncFailed("time write: $it") }
                 }
-            }
+            } }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
