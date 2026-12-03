@@ -643,6 +643,7 @@ data object WatchInfo {
             put("ECB-500", WatchModel.ECB)
             put("ECB-20", WatchModel.ECB)
             put("ECB-30", WatchModel.ECB)
+            put("ECB-30D", WatchModel.ECB)
             put("ECB-40", WatchModel.ECB)
             put("ECB-S100", WatchModel.ECB)
             // Module 5638: ECB-2000
@@ -737,7 +738,10 @@ data object WatchInfo {
 
     /** The model attributes a device name resolves to; for tests. */
     @RequiresApi(Build.VERSION_CODES.O)
-    internal fun infoFor(name: String): ModelInfo = resolveModelInfo(resolveModel(name))
+    internal fun infoFor(name: String): ModelInfo {
+        val model = resolveModel(name)
+        return resolveModelInfo(model).copy(alwaysConnected = isAlwaysConnectedFor(name, model))
+    }
 
     /** Models whose face count differs from their WatchModel block (same protocol, more faces). */
     private val facesByName: Map<String, Int> = mapOf(
@@ -767,15 +771,25 @@ data object WatchInfo {
     fun isAlwaysConnected(watchName: String): Boolean {
         if (watchName.isBlank()) return false
         val model = resolveModel(watchName)
-        return resolveModelInfo(model).alwaysConnected
+        return isAlwaysConnectedFor(watchName, model)
     }
+
+    private val h5600FamilyNames = setOf("DW-H5600", "DW-GH5600", "GM-H5600", "GBX-H5600")
+
+    /** True when [watchName] is one of the exact H5600-family models supported by the app. */
+    fun isH5600Family(watchName: String): Boolean = modelNameOf(watchName).uppercase() in h5600FamilyNames
+
+    /** The GBD-H2000 shares the DW-H5600 table but is not always connected. */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun isAlwaysConnectedFor(watchName: String, model: WatchModel): Boolean =
+        !modelNameOf(watchName).equals("GBD-H2000", ignoreCase = true) && resolveModelInfo(model).alwaysConnected
 
     /** Pure: build a complete new State from a device name. */
     @RequiresApi(Build.VERSION_CODES.O)
     internal fun buildState(name: String): State {
         val shortName = deriveShortName(name)
         val model = resolveModel(name)
-        val info = resolveModelInfo(model)
+        val info = resolveModelInfo(model).copy(alwaysConnected = isAlwaysConnectedFor(name, model))
         return State(name = name, shortName = shortName, model = model, info = info)
     }
 
