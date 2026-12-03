@@ -126,7 +126,10 @@ class H5600SleepDecoderTest {
 
     @Test
     fun readsTheStageTimelineAsSecondsFromItsNightsStart() {
-        val data = H5600SleepDecoder.decode(stageRecord(), fullNight())
+        // The stage record's own time is only a validity mark; the night's start (0x5A) anchors it.
+        val r = stageRecord()
+        r[3] = bcd(5)
+        val data = H5600SleepDecoder.decode(r, fullNight())
         val start = LocalDateTime.of(2026, 11, 21, 23, 10)
         assertEquals(start, data.stagesStart)
         assertEquals(
@@ -142,6 +145,23 @@ class H5600SleepDecoderTest {
         val data = H5600SleepDecoder.decode(empty, null)
         assertTrue(data.stages.isEmpty())
         assertNull(data.stagesStart)
+    }
+
+    @Test
+    fun aTimelineWithoutANightToAnchorItIsLeftOut() {
+        val data = H5600SleepDecoder.decode(stageRecord(), null)
+        assertTrue(data.stages.isEmpty())
+        assertNull(data.stagesStart)
+    }
+
+    @Test
+    fun heartRateVariabilityFeFeIsNoData() {
+        // FE FE is 65278 as a u16: below the old 0xFFFE limit, it came out as a value.
+        val r = fullNight()
+        r[18] = 0xFE.toByte(); r[19] = 0xFE.toByte()
+        assertNull(H5600SleepDecoder.decode(null, r).night!!.heartRateVariability)
+        r[18] = 0xFF.toByte(); r[19] = 0xFF.toByte()
+        assertNull(H5600SleepDecoder.decode(null, r).night!!.heartRateVariability)
     }
 
     @Test

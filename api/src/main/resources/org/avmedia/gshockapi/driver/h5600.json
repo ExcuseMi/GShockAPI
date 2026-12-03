@@ -12,7 +12,7 @@
     { "name": "DW-H5600", "module": "3516", "faces": 3 },
     { "name": "GM-H5600", "module": "3577", "faces": 3 },
     { "name": "GBD-H2000", "module": "3515", "faces": 3, "verified": false,
-      "note": "In the model table with the DW-H5600 settings; no test or code path checks the frames on this model." },
+      "note": "In the model table with the DW-H5600 settings; no test or code path checks the frames on this model. Not always connected, unlike the family (WatchInfo, from upstream 2026-12-03)." },
     { "name": "DW-GH5600", "module": "3515", "faces": 3, "verified": false,
       "note": "As GBD-H2000." }
   ],

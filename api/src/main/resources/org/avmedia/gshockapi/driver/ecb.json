@@ -11,6 +11,7 @@
     { "name": "ECB-10", "note": "WatchInfo model ECB." },
     { "name": "ECB-20", "note": "WatchInfo model ECB." },
     { "name": "ECB-30", "note": "WatchInfo model ECB." },
+    { "name": "ECB-30D", "note": "WatchInfo model ECB (added upstream 2026-12-03)." },
     { "name": "ECB-40", "note": "WatchInfo model ECB." },
     { "name": "ECB-500", "note": "WatchInfo model ECB." },
     { "name": "ECB-800", "note": "WatchInfo model ECB." },
