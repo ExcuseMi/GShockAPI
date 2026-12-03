@@ -24,7 +24,7 @@ object H5600Protocol : StandardProtocol() {
      * Codes the watch sends on its own and that are handled at any time, also in the middle of a transfer: the connection check `49`,
      * the setup notice `47`, the time manager `39` and the notification manager `3D`.
      */
-    val UNSOLICITED_ALWAYS: Set<Int> = setOf(ConnectionKeepAlive.CHECK, ConnectionKeepAlive.SETUP, 0x39, 0x3D)
+    val UNSOLICITED_ALWAYS: Set<Int> = setOf(ConnectionKeepAlive.CHECK, ConnectionKeepAlive.SETUP, 0x39, 0x3D, org.avmedia.gshockapi.io.RunLocationFrames.CODE)
 
     /**
      * The key of [data] on [link]. The watch's own connection check and setup notices are answered even in the middle of
@@ -65,6 +65,12 @@ object H5600Protocol : StandardProtocol() {
                     // The setup reads 0x20 through the settings reader, which takes its own answer; one nobody waits for is
                     // not an error.
                     0x20 to link.rawSettings::onReceived,
+                    // The watch asks for the phone's distance during a workout; the answer goes back on this link.
+                    org.avmedia.gshockapi.io.RunLocationFrames.CODE to { d: String ->
+                        org.avmedia.gshockapi.io.RunLocationFrames.onFrame(link.key, org.avmedia.gshockapi.io.h5600Bytes(d)) { frame ->
+                            link.command(org.avmedia.gshockapi.ble.GetSetMode.SET, frame)
+                        }
+                    },
                     H5600Channel.DRSP.key to { d: String -> if (transfers.tide.isActive) transfers.tide.onDrsp(d) else if (transfers.workouts.isActive) transfers.workouts.onDrsp(d) else transfers.lifeLog.onDrsp(d) },
                     H5600Channel.CONVOY.key to { d: String -> if (transfers.tide.isActive) transfers.tide.onConvoy(d) else if (transfers.workouts.isActive) transfers.workouts.onConvoy(d) else transfers.lifeLog.onConvoy(d) },
                     H5600Channel.STATUS.key to transfers.lifeLog::onStatus,
