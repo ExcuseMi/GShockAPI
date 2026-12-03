@@ -34,6 +34,10 @@ data class LinkIdleShape(val minInterval: Int, val maxInterval: Int, val latency
         return interval + ", latency $latency, timeout " + String.format(Locale.US, "%.1f s", timeout / 100.0).replace(".0 s", " s")
     }
 
+    /** True when a report of [intervalMs] and [latency] is this shape (the interval within its range, to the unit). */
+    fun matches(intervalMs: Double, latency: Int): Boolean =
+        latency == this.latency && intervalMs >= minInterval * 1.25 - 0.7 && intervalMs <= maxInterval * 1.25 + 0.7
+
     private fun ms(units: Int): String = String.format(Locale.US, "%.2f", units * 1.25).trimEnd('0').trimEnd('.')
 
     companion object {
@@ -74,6 +78,15 @@ object TransferEndLink {
      * read): null while the setting is the default, and nothing logged then; a shape that breaks the BLE limits is not
      * asked (one line). Else one line "Link: idle shape asked after the [what]: ... (set)".
      */
+    /** The set shape when it is not the default and keeps the BLE limits, else null; nothing logged. */
+    fun wanted(): LinkIdleShape? {
+        val wanted = runCatching { shape() }.getOrElse { LinkIdleShape.DEFAULT }
+        return if (wanted == LinkIdleShape.DEFAULT || wanted.problem() != null) null else wanted
+    }
+
+    /** True while the setting is the default (or cannot be read): the end points that asked nothing ask nothing. */
+    fun isDefault(): Boolean = runCatching { shape() }.getOrElse { LinkIdleShape.DEFAULT } == LinkIdleShape.DEFAULT
+
     fun setShape(what: String, log: (String) -> Unit = { ConnectionKeepAlive.log(it) }): LinkIdleShape? {
         val wanted = runCatching { shape() }.getOrElse { LinkIdleShape.DEFAULT }
         if (wanted == LinkIdleShape.DEFAULT) return null

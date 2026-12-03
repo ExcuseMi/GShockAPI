@@ -192,6 +192,8 @@ private class GShockManagerImpl(
                     switchTimer.last?.let { s -> link().idle.switched(s) }
                 }
                 link().idle.reported(now, ms, latency, timeout)?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
+                // The watch's own idle interval (a new link, after a short ask it ignored): the set idle shape asked again.
+                runCatching { link().onIntervalReport(ms, latency, now) }
                 intervalMs = ms
                 latencyEvents = latency
                 timeoutUnits = timeout

@@ -541,7 +541,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: END echoed (ending ECHO)")
             // With a set idle shape only its frame follows, once, after the echo went out (not the whole close sequence:
             // with it a second read on the same link got no data). The default asks nothing here, as before.
-            TransferEndLink.setShape(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ)?.let { shape ->
+            link.idleShapeToAsk(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ)?.let { shape ->
                 link.idle.asked(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ, shape, "set", System.currentTimeMillis())
                 send(job, H5600Write(H5600Channel.CONVOY, shape.frame())).await()
             }
