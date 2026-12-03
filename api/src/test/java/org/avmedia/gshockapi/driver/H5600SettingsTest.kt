@@ -128,6 +128,12 @@ class H5600SettingsTest {
         Oracle(Keys.HR_MAX, PhysicalSettingsCodec.MAX_HR_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.maxHr }, { f, v -> PhysicalSettingsCodec.withMaxHeartRate(f, v as Int) }, physical, listOf(99, 100, 190, 230, 231)),
         Oracle(Keys.HR_RESTING, PhysicalSettingsCodec.RESTING_HR_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.restingHr }, { f, v -> PhysicalSettingsCodec.withRestingHeartRate(f, v as Int) }, physical, listOf(29, 30, 60, 120, 121)),
         Oracle(Keys.VO2MAX, PhysicalSettingsCodec.VO2MAX_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.vo2max }, { f, v -> PhysicalSettingsCodec.withVo2max(f, v as Int) }, physical, listOf(9, 10, 45, 90, 91)),
+        Oracle(Keys.HR_MAX_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.maxHrByUser },
+            { f, v -> PhysicalSettingsCodec.withByUser(f, PhysicalSettingsCodec.Measured.MAX_HR, v as Boolean) }, physical, listOf(true, false)),
+        Oracle(Keys.HR_RESTING_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.restingHrByUser },
+            { f, v -> PhysicalSettingsCodec.withByUser(f, PhysicalSettingsCodec.Measured.RESTING_HR, v as Boolean) }, physical, listOf(true, false)),
+        Oracle(Keys.VO2MAX_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.vo2maxByUser },
+            { f, v -> PhysicalSettingsCodec.withByUser(f, PhysicalSettingsCodec.Measured.VO2MAX, v as Boolean) }, physical, listOf(true, false)),
         Oracle(Keys.STEP_GOAL, StepGoalCodec.BYTES, StepGoalCodec::parse, { f, v -> StepGoalCodec.withSteps(f, v as Int) }, steps, listOf(99, 100, 10_000, 12_345, 200_000, 200_001)),
         Oracle(Keys.SMART_ALARM_ON, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.on }, { f, v -> SmartAlarmCodec.withOn(f, v as Boolean) }, smart, listOf(true, false)),
         Oracle(Keys.SMART_ALARM_SNOOZE, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.snooze }, { f, v -> SmartAlarmCodec.withSnooze(f, v as Boolean) }, smart, listOf(true, false)),
@@ -191,6 +197,16 @@ class H5600SettingsTest {
         val frameKeys = file.settings.values.filter { it.type != "records" && it.key != "sound.mode" }.map { it.key } +
             file.capabilities.filter { it.startsWith("profile.") || it.startsWith("activities.") }
         assertEquals(frameKeys.toSet() - tested, emptySet<String>())
+    }
+
+    @Test fun aValueSetByHandGoesBackToTheWatch() {
+        // Resting heart rate set to 40 by hand (flag 0x02), highest heart rate set too (0x01).
+        val f = frame(0x4F, 3, 23, 15, 6, 45, 0b011, 190, 40, 45)
+        val s = driver.frameSetting(Keys.HR_RESTING_BY_YOU.id)!!
+        assertEquals(true, s.decode(f))
+        assertEquals(false, driver.frameSetting(Keys.VO2MAX_BY_YOU.id)!!.decode(f))
+        assertEquals(hex(frame(0x4F, 3, 23, 15, 6, 45, 0b001, 190, 40, 45)), hex(s.encode(f, false)))
+        assertEquals(hex(s.encode(f, false)), hex(PhysicalSettingsCodec.withAuto(f, PhysicalSettingsCodec.Measured.RESTING_HR)))
     }
 
     @Test fun theWeekdayLanguageChangesOnlyItsByte() {

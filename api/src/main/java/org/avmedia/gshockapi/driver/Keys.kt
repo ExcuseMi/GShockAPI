@@ -59,6 +59,12 @@ object Keys {
     val HR_MAX = Key.of<Int>("hr.max")
     val HR_RESTING = Key.of<Int>("hr.resting")
     val VO2MAX = Key.of<Int>("fitness.vo2max")
+    /** True while the highest heart rate is the one set by the user; false: the watch measures it. */
+    val HR_MAX_BY_YOU = Key.of<Boolean>("hr.max_by_you")
+    /** True while the resting heart rate is the one set by the user; false: the watch measures it. */
+    val HR_RESTING_BY_YOU = Key.of<Boolean>("hr.resting_by_you")
+    /** True while VO2max is the one set by the user; false: the watch measures it. */
+    val VO2MAX_BY_YOU = Key.of<Boolean>("fitness.vo2max_by_you")
     val TRAINING_BACKGROUND = Key.of<String>("fitness.training_background")
     val FACE_CUSTOM_ITEM = Key.of<String>("face.custom_item")
     val NOTIFICATION_SOUND = Key.of<String>("notifications.sound")
