@@ -101,8 +101,10 @@ class ActivityItemCodecsTest {
         assertEquals(TrainingAlertCodec.Setting(300, 600, 1, 1000, 2000, 2, 50, 0, 100), s)
         val after = ActivityItemCodec.withInner(frame, item, TrainingAlertCodec.withAltitudeRepeat(inner, 2))!!
         assertEquals(ActivityItemCodec.touched(item, TrainingAlertCodec.ALTITUDE_BYTES), changed(frame, after))
-        assertNull(TrainingAlertCodec.withDistanceRepeat(inner, 3))
-        assertNull(TrainingAlertCodec.parse(bytes(0x55, 9, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+        assertNull(TrainingAlertCodec.withDistanceRepeat(inner, 11))
+        assertEquals(255, TrainingAlertCodec.parse(TrainingAlertCodec.withCaloriesRepeat(inner, 255)!!)!!.caloriesRepeat)
+        assertEquals(3, TrainingAlertCodec.parse(TrainingAlertCodec.withDistanceRepeat(inner, 3)!!)!!.distanceRepeat)
+        assertNull(TrainingAlertCodec.parse(bytes(0x55, 9, 0, 0, 0, 0, 77, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
     }
 
     @Test

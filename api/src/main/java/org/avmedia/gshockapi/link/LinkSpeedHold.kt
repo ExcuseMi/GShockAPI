@@ -9,9 +9,8 @@ import org.avmedia.gshockapi.casio.ConnectionKeepAlive
 /**
  * The short connection interval while work runs on one link (a time sync, settings reads and writes, a health read),
  * counted: the first holder asks the phone for its high priority, the last one lets go and, [graceMs] later with no new
- * holder, the link is let back. Back means the power-saving priority, and only while the link still reports a short
- * interval (or none): a watch that already went back to its own long interval (390 ms) is left there, since any ask
- * would shorten it again. Never high while idle.
+ * holder, the link is let back. Back asks nothing: a power-saving ask (120 ms, latency 7 on Samsung) makes the next
+ * short ask wait about 6 s, and the watch goes back to its own interval by itself. Never high while idle.
  *
  * Each held stretch is one sync: its reads, the reads that needed no request of their own (another reader's answer) and
  * its writes are counted, and at its end one line goes to the log and to [SyncReport.burstSink].
@@ -141,13 +140,10 @@ class LinkSpeedHold internal constructor(
             burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs())
             last = burst
         }
-        val now = burst.intervalMs
-        if (now == null || now <= TransferLinkSpeed.SHORT_MS) {
-            val ok = gatt().requestConnectionSpeed(fast = false)
-            log((if (ok) "Link: power-saving interval asked after the $what" else "Link: the power-saving interval could not be asked after the $what") + " (now ${text(now)})")
-        } else {
-            log("Link: back to the watch's own interval after the $what (now ${text(now)}), nothing asked")
-        }
+        // No power-saving ask: on Samsung it gives 120 ms, latency 7, and the next short ask from there waits about 6 s
+        // (6 events the watch is sure to hear) where the watch's own fast rhythm answers it in 0.2 s. The watch goes
+        // back to its own interval by itself.
+        log("Link: the watch keeps its own interval after the $what (now ${text(burst.intervalMs)}), nothing asked")
         // The app words it in its own log when it hears it; the library's log has it otherwise.
         if (org.avmedia.gshockapi.log.SyncReport.burstSink == null) log(burst.text())
         org.avmedia.gshockapi.log.SyncReport.burst(burst)

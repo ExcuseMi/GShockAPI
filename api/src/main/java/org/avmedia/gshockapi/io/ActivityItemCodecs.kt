@@ -190,7 +190,7 @@ object RunMeasurementCodec {
     val FLAG_BYTES: Set<Int> = setOf(1)
 }
 
-/** Heart-rate switches of one activity (0x41): index 0 bit 2 in-zone notice, bit 3 use target, bit 4 zone alert. The mode is [HeartRateSettingCodec]. */
+/** Heart-rate switches of one activity (0x41): index 0 bit 2 in-zone notice, bit 3 use target, bit 4 zone alert; index 1 the target zone. Per activity the watch keeps only the alert bit and the zone (it drops the other two); the mode is watch-wide (bare 0x41, [HeartRateSettingCodec]). */
 object HeartRateFlagsCodec {
     private const val NOTICE = 4
     private const val TARGET = 8
@@ -210,6 +210,14 @@ object HeartRateFlagsCodec {
 
     fun withZoneAlert(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, ALERT, on)
 
+    /** The target zone of the activity (index 1), 1 to 5. */
+    fun withZone(frame: ByteArray, zone: Int): ByteArray? {
+        if (parse(frame) == null || zone !in 1..5) return null
+        return Frame.withBytes(frame, mapOf(1 to zone))
+    }
+
+    val ZONE_BYTES: Set<Int> = setOf(2)
+
     private fun withFlag(frame: ByteArray, mask: Int, on: Boolean): ByteArray? {
         if (parse(frame) == null) return null
         val flags = Frame.u8(frame, 0) ?: return null
@@ -221,13 +229,17 @@ object HeartRateFlagsCodec {
 
 /**
  * Training alerts of one activity (0x55): 1-2, 3-4 time 1 and 2 interval (u16), 5 distance repeat, 6-7 and 8-9 distance
- * 1 and 2 (u16), 10 calories repeat, 11 calories interval, 12 altitude repeat, 13 altitude interval. Repeat: 0 off,
- * 1 once, 2 repeat. Units of the intervals and the meaning of index 0 are not confirmed: only the repeat values are written.
+ * 1 and 2 (u16), 10 calories repeat, 11 calories interval, 12 altitude repeat, 13 altitude interval. Repeat is a count:
+ * 0 off, 1 to 10 times, 255 no limit. Units of the intervals and the meaning of index 0 are not confirmed: only the repeat values are written.
  */
 object TrainingAlertCodec {
     const val CODE = 0x55
     private const val MIN_INDEX = 13
-    val REPEATS: List<String> = listOf("Off", "Once", "Repeat")
+    const val NO_LIMIT = 255
+    const val MAX_TIMES = 10
+
+    /** A repeat value the watch takes: 0 off, 1 to [MAX_TIMES] times, [NO_LIMIT]. */
+    fun validRepeat(value: Int): Boolean = value in 0..MAX_TIMES || value == NO_LIMIT
 
     data class Setting(
         val time1: Int, val time2: Int, val distanceRepeat: Int, val distance1: Int, val distance2: Int,
@@ -237,7 +249,7 @@ object TrainingAlertCodec {
     fun parse(frame: ByteArray): Setting? {
         if (!Frame.hasIndex(frame, CODE, MIN_INDEX)) return null
         val u = (0..MIN_INDEX).map { Frame.u8(frame, it) ?: return null }
-        if (listOf(u[5], u[10], u[12]).any { it !in REPEATS.indices }) return null
+        if (listOf(u[5], u[10], u[12]).any { !validRepeat(it) }) return null
         return Setting(
             u[1] or (u[2] shl 8), u[3] or (u[4] shl 8), u[5], u[6] or (u[7] shl 8), u[8] or (u[9] shl 8),
             u[10], u[11], u[12], u[13],
@@ -251,7 +263,7 @@ object TrainingAlertCodec {
     fun withAltitudeRepeat(frame: ByteArray, value: Int): ByteArray? = withRepeat(frame, 12, value)
 
     private fun withRepeat(frame: ByteArray, index: Int, value: Int): ByteArray? {
-        if (parse(frame) == null || value !in REPEATS.indices) return null
+        if (parse(frame) == null || !validRepeat(value)) return null
         return Frame.withBytes(frame, mapOf(index to value))
     }
 

@@ -75,7 +75,7 @@ class WatchQueue(
         if (characteristic != CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID || bytes.isEmpty()) return
         val w = synchronized(lock) { waiting } ?: return
         // Every notification that arrives while a read waits is kept in connection.log (first bytes), FF answers included.
-        ConnectionKeepAlive.log("read 0x%02X waits, rx %s".format(w.frame[0].toInt() and 0xFF, bytes.take(10).joinToString(" ") { "%02X".format(it) }))
+        ConnectionKeepAlive.log("read 0x%02X waits, rx %s".format(w.frame[0].toInt() and 0xFF, bytes.take(32).joinToString(" ") { "%02X".format(it) }))
         // An `FF` that names another code is a late refusal of an earlier read, not this one's.
         val refused = bytes[0] == 0xFF.toByte() &&
             org.avmedia.gshockapi.io.LinkRawSettings.refuses(bytes.map { it.toInt() and 0xFF }.toIntArray(), w.frame[0].toInt() and 0xFF)

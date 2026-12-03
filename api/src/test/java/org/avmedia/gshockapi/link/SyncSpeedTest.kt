@@ -138,9 +138,9 @@ class SyncSpeedTest {
         assertTrue("the sync is at least 3 times faster ($beforeMs ms before, $afterMs ms after)", afterMs * 3 < beforeMs)
         assertEquals("the short interval asked once", listOf(true), fast.asks.toList())
 
-        // The link is let back after the grace: the power-saving priority, as the link is still short.
-        waitUntil("the link let back", ms = 5_000) { fast.asks.size == 2 }
-        assertEquals(listOf(true, false), fast.asks.toList())
+        // The link is let back after the grace with nothing asked: the watch goes back to its own interval itself.
+        waitUntil("the link let back", ms = 5_000) { !fastLink.fast.held }
+        assertEquals(listOf(true), fast.asks.toList())
         val burst = fastLink.fast.last!!
         assertEquals(unique, burst.reads)
         assertEquals(readers.flatten().size - unique, burst.saved)
@@ -224,15 +224,16 @@ class SyncSpeedTest {
         hold.acquire("settings read")
         hold.release()
         delay(300)
-        assertEquals(listOf(true, false), gatt.asks.toList())
+        // Let back with nothing asked: a power-saving ask would make the next short ask wait.
+        assertEquals(listOf(true), gatt.asks.toList())
         assertTrue(lines.toString(), lines.any { it.startsWith("Link sync (time sync)") })
 
-        // A watch that went back to its own long interval by itself is left there.
+        // The next stretch asks again; let back, still nothing asked.
         hold.acquire("settings read")
         gatt.intervalMs = 390.0
         hold.release()
         delay(300)
-        assertEquals(listOf(true, false, true), gatt.asks.toList())
+        assertEquals(listOf(true, true), gatt.asks.toList())
         assertTrue(lines.last { it.startsWith("Link:") }.contains("nothing asked"))
     }
 

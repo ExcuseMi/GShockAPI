@@ -109,7 +109,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** During one held stretch of the link (a sync) an answer is good for the rest of it, up to this long. */
         const val STRETCH_MAX_MS = 30_000L
 
-        private const val LOG_BYTES = 8
+        private const val LOG_BYTES = 32
 
         /** The codes the MTG family's driver reads, whose answers an MTG may wrap in a 0x28 envelope. */
         val ENVELOPED_CODES: Set<Int> = setOf(0x11, 0x13, 0x15)
