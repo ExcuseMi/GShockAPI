@@ -76,6 +76,18 @@ class WorkoutSessionRefusalTest {
         assertTrue("ended within seconds, not at the link drop: $currentTime", currentTime < 10_000L)
     }
 
+    @Test fun theCloseSequenceAsksTheIdleShapeSetForTransferEnds() = runTest {
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        try {
+            val inbox = Channel<WorkoutMsg>(Channel.UNLIMITED)
+            val watch = RefusingWatch(inbox, preparing = true, refusals = 5)
+            WorkoutTransfer(watch, inbox, sink = { true }).run()
+            assertTrue("close sequence: ${watch.writes}", watch.writes.contains("bulk 04 01 F0 00 F0 00 00 00 DC 05"))
+        } finally {
+            TransferEndLink.shape = { LinkIdleShape.DEFAULT }
+        }
+    }
+
     @Test fun noEchoAfterReadyEndsTheStartWithinItsLimit() = runTest {
         val inbox = Channel<WorkoutMsg>(Channel.UNLIMITED)
         val watch = RefusingWatch(inbox, preparing = true, refusals = 0, echoes = false)

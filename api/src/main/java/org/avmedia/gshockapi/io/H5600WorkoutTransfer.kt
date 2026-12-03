@@ -435,7 +435,7 @@ class WorkoutTransfer(
         if (paramsSent || closeSequence) {
             bulk(STEP_8, ByteArray(10).also { it[0] = 4 })
             awaitBulk(STEP_8, KIND_PARAMS)
-            bulk(STEP_8, byteArrayOf(4, 1, 0x30, 1, 0x40, 1, 4, 0, 0xDC.toByte(), 5))
+            bulk(STEP_8, TransferEndLink.frame("workout transfer"))
             awaitBulk(STEP_8, KIND_PARAMS)
         }
         close(abort)

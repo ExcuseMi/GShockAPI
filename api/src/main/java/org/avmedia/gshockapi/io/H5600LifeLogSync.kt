@@ -179,9 +179,12 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
         /** The block ack on convoy: `07` and 14 zero bytes. */
         fun blockAck(afterWritten: Boolean = false) = H5600Write(H5600Channel.CONVOY, ACK_BLOCK.copyOf(), afterWritten = afterWritten)
 
-        /** The close sequence on convoy: the kind-4 query, then (after its reply) the watch's long interval. */
+        /**
+         * The close sequence on convoy: the kind-4 query, then (after its reply) the watch's long interval. The reader asks
+         * [TransferEndLink] for the interval frame; this is its default.
+         */
         val CLOSE_QUERY: ByteArray get() = SETUP_FIRST.copyOf()
-        val CLOSE_INTERVAL: ByteArray get() = bytesOf(0x04, 0x01, 0x30, 0x01, 0x40, 0x01, 0x04, 0x00, 0xDC, 0x05)
+        val CLOSE_INTERVAL: ByteArray get() = LinkIdleShape.DEFAULT.frame()
 
         /** The abort before the close sequence: convoy `03 01` (abnormal end), then DRSP `03 2E`. */
         val ABORT_CONVOY: ByteArray get() = bytesOf(0x03, 0x01)

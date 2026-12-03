@@ -169,6 +169,9 @@ private class GShockManagerImpl(
     @Volatile private var latencyEvents: Int? = null
     @Volatile private var timeoutUnits: Int? = null
 
+    /** The time from a short-interval ask on the long link to the short report, one log line per switch. */
+    private val switchTimer = org.avmedia.gshockapi.link.LinkSwitchTimer()
+
     init {
         connectionObserver = ConnectionEventHandler()
         // This watch's heart rate stream is turned on and off by its own manager.
@@ -183,6 +186,7 @@ private class GShockManagerImpl(
                         "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(ms, latency, timeout / 100.0),
                     )
                 }
+                switchTimer.reported(System.currentTimeMillis(), ms)?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
                 intervalMs = ms
                 latencyEvents = latency
                 timeoutUnits = timeout
@@ -199,6 +203,7 @@ private class GShockManagerImpl(
         val gatt = currentGatt ?: return false
         val priority = if (fast) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
         return runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+            .also { ok -> if (ok && fast) switchTimer.asked(System.currentTimeMillis(), intervalMs, latencyEvents) }
     }
 
     /** The BLE library's own log from debug up: only its connection state line is used, for the status of a disconnect. */
@@ -489,6 +494,7 @@ private class GShockManagerImpl(
             currentGatt = null
         intervalMs = null
             latencyEvents = null
+            switchTimer.reset()
             timeoutUnits = null
 
             readCharacteristicHolder = null

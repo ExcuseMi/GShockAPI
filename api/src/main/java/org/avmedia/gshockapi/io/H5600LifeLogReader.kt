@@ -574,14 +574,17 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     }
 
     /**
-     * The close sequence on convoy: the kind-4 query, its reply, the watch's long interval (`04 01 30 01 40 01 04 00 DC 05`),
+     * The close sequence on convoy: the kind-4 query, its reply, the watch's long interval (`04 01 30 01 40 01 04 00 DC 05` by default, [TransferEndLink]),
      * its reply. Each reply within [closeReplyMs] of its write. Null when both came, else what was missing.
      */
     private suspend fun closeSequence(transfer: Transfer, job: JobScope): String? {
         // Kind-4 replies of the setup are not the close sequence's.
         while (transfer.kind4Replies.tryReceive().isSuccess) Unit
-        for ((step, frame) in listOf("kind-4 query" to H5600LifeLogSync.CLOSE_QUERY, "long interval" to H5600LifeLogSync.CLOSE_INTERVAL)) {
-            send(job, H5600Write(H5600Channel.CONVOY, frame)).await()
+        for ((step, frame) in listOf<Pair<String, () -> ByteArray>>(
+            "kind-4 query" to { H5600LifeLogSync.CLOSE_QUERY },
+            "long interval" to { TransferEndLink.frame("LifeLog transfer") },
+        )) {
+            send(job, H5600Write(H5600Channel.CONVOY, frame())).await()
             val reply = withTimeoutOrNull(closeReplyMs.milliseconds) { transfer.kind4Replies.receiveCatching().getOrNull() }
             if (reply == null) return if (transfer.lost) "link lost at the $step" else "no reply to the $step in $closeReplyMs ms"
         }
