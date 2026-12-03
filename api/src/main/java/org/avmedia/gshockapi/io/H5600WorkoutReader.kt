@@ -265,6 +265,7 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
                 blockCache = blockCache,
                 log = ::log,
                 watch = link.key,
+                onIdleAsked = { shape, source -> link.idle.asked("workout transfer", shape, source, System.currentTimeMillis()) },
             )
         }
         // In a job on the link: it gives way to a tap, a notification or a command after each block chain.

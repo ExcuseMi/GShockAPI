@@ -48,6 +48,8 @@ class WorkoutTransfer(
     private val log: (String) -> Unit = {},
     /** The key of the watch's link, for the copies of its reads ([WatchDataTap.Read.watch]). */
     private val watch: String = "",
+    /** Hears the idle shape asked at the end (the link's summary). */
+    private val onIdleAsked: (LinkIdleShape, String) -> Unit = { _, _ -> },
 ) {
     private class Fail(val text: String, val refused: Boolean = false, val failReason: Int? = null) : Exception(text)
 
@@ -435,7 +437,7 @@ class WorkoutTransfer(
         if (paramsSent || closeSequence) {
             bulk(STEP_8, ByteArray(10).also { it[0] = 4 })
             awaitBulk(STEP_8, KIND_PARAMS)
-            bulk(STEP_8, TransferEndLink.frame("workout transfer"))
+            bulk(STEP_8, TransferEndLink.frame("workout transfer", onAsked = onIdleAsked))
             awaitBulk(STEP_8, KIND_PARAMS)
         }
         close(abort)

@@ -22,6 +22,8 @@ class LinkSpeedHold internal constructor(
     private val graceMs: Long = GRACE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = { ConnectionKeepAlive.log(it) },
+    /** Hears each stretch as it ends, with the names of all the work held in it (the link's idle shape ask). */
+    private val onLetGo: (Burst, Set<String>) -> Unit = { _, _ -> },
 ) {
     /** One held stretch, as it ended. [durationMs]: from the first hold to the last release (the grace left out). */
     data class Burst(
@@ -56,6 +58,7 @@ class LinkSpeedHold internal constructor(
     private var reads = 0
     private var saved = 0
     private var writes = 0
+    private val works = mutableSetOf<String>()
 
     /** Counts the held stretches: an answer kept during one is good for the rest of it ([sameStretch]). */
     @Volatile var stretch: Long = 0L
@@ -85,6 +88,8 @@ class LinkSpeedHold internal constructor(
         val ask: Boolean
         synchronized(this) {
             holders++
+            if (!high) works.clear()
+            works += what
             releaser?.cancel()
             releaser = null
             if (!high) {
@@ -133,12 +138,14 @@ class LinkSpeedHold internal constructor(
 
     private fun letGo() {
         val burst: Burst
+        val worked: Set<String>
         synchronized(this) {
             if (holders > 0 || !high) return
             high = false
             releaser = null
             burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs())
             last = burst
+            worked = works.toSet()
         }
         // No power-saving ask: on Samsung it gives 120 ms, latency 7, and the next short ask from there waits about 6 s
         // (6 events the watch is sure to hear) where the watch's own fast rhythm answers it in 0.2 s. The watch goes
@@ -147,6 +154,7 @@ class LinkSpeedHold internal constructor(
         // The app words it in its own log when it hears it; the library's log has it otherwise.
         if (org.avmedia.gshockapi.log.SyncReport.burstSink == null) log(burst.text())
         org.avmedia.gshockapi.log.SyncReport.burst(burst)
+        runCatching { onLetGo(burst, worked) }.onFailure { log("Link: the end of the $what could not be handled: ${it.message}") }
     }
 
     private fun text(ms: Double?): String {
@@ -161,5 +169,8 @@ class LinkSpeedHold internal constructor(
 
         /** The shortest time between two asks for the short interval within one stretch. */
         const val REASK_MS = 3_000L
+
+        /** The name a LifeLog read holds the link under: its own end asks the idle shape. */
+        const val LIFELOG_READ = "LifeLog read"
     }
 }

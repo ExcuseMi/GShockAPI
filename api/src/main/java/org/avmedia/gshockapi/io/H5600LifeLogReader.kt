@@ -279,7 +279,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             // The short connection interval for the read, held until it ended ([org.avmedia.gshockapi.link.LinkSpeedHold]).
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time. The short interval is asked again when the transfer really starts.
-            val out = link.fast.hold("LifeLog read") {
+            val out = link.fast.hold(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ) {
                 link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.ask("LifeLog transfer"); runAttempts(peek, this) }.await()
             }
             return when (out) {
@@ -539,6 +539,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     private suspend fun endTransfer(transfer: Transfer, job: JobScope) {
         if (transfer.sync.ending == LifeLogEnding.ECHO) {
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: END echoed (ending ECHO)")
+            // With a set idle shape only its frame follows, once, after the echo went out (not the whole close sequence:
+            // with it a second read on the same link got no data). The default asks nothing here, as before.
+            TransferEndLink.setShape(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ)?.let { shape ->
+                link.idle.asked(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ, shape, "set", System.currentTimeMillis())
+                send(job, H5600Write(H5600Channel.CONVOY, shape.frame())).await()
+            }
             return
         }
         val started = System.currentTimeMillis()
@@ -582,7 +588,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         while (transfer.kind4Replies.tryReceive().isSuccess) Unit
         for ((step, frame) in listOf<Pair<String, () -> ByteArray>>(
             "kind-4 query" to { H5600LifeLogSync.CLOSE_QUERY },
-            "long interval" to { TransferEndLink.frame("LifeLog transfer") },
+            "long interval" to { TransferEndLink.frame("LifeLog transfer") { shape, source -> link.idle.asked("LifeLog transfer", shape, source, System.currentTimeMillis()) } },
         )) {
             send(job, H5600Write(H5600Channel.CONVOY, frame())).await()
             val reply = withTimeoutOrNull(closeReplyMs.milliseconds) { transfer.kind4Replies.receiveCatching().getOrNull() }

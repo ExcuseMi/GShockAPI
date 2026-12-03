@@ -12,6 +12,13 @@ class LinkSwitchTimer(private val giveUpMs: Long = GIVE_UP_MS) {
     private var fromMs: Double? = null
     private var fromLatency: Int? = null
 
+    /** One switch: how long it took and the idle link it started from. */
+    data class Switch(val tookMs: Long, val fromMs: Double?, val fromLatency: Int?)
+
+    /** The last switch [reported] ended, null before the first. */
+    @Volatile var last: Switch? = null
+        private set
+
     /** A short-interval ask at [nowMs], the link then at [intervalMs] with [latency] (null while not reported). */
     @Synchronized
     fun asked(nowMs: Long, intervalMs: Double?, latency: Int?) {
@@ -34,6 +41,7 @@ class LinkSwitchTimer(private val giveUpMs: Long = GIVE_UP_MS) {
         }
         if (intervalMs > TransferLinkSpeed.SHORT_MS) return null
         askedAt = null
+        last = Switch(nowMs - pending, fromMs, fromLatency)
         val idle = fromMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: "unknown"
         val latency = fromLatency?.let { ", latency $it" } ?: ""
         return String.format(Locale.US, "Link: switch to the short interval took %.1f s (idle was %s%s)", (nowMs - pending) / 1000.0, idle, latency)

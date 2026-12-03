@@ -126,8 +126,27 @@ class WatchLink internal constructor(
     /** The phone's ask for the short connection interval at the points of a transfer (the watch takes it back itself). */
     val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt })
 
+    /** The idle shapes asked on this link, the watch's reports after them and the switches to the short interval. */
+    val idle: LinkIdleReport = LinkIdleReport()
+
     /** The short interval while work runs on this link, counted, let back after a grace ([LinkSpeedHold]). */
-    val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key })
+    val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key }, onLetGo = ::idleAfterStretch)
+
+    /**
+     * The end of a held stretch (a settings read, the connection setup, a time sync), where the watch then idles: with a
+     * set idle shape ([TransferEndLink.setShape]) its frame goes out once, on convoy (the H5600 family only). Nothing with
+     * the default, as before. A stretch with a LifeLog read is left out (the read asks after its END echo, and nothing
+     * after a failed attempt), and so is one where a shape was asked already (a transfer's end).
+     */
+    private fun idleAfterStretch(burst: LinkSpeedHold.Burst, works: Set<String>) {
+        if (!watchInfo.info.hasStepCounter) return
+        if (LinkSpeedHold.LIFELOG_READ in works) return
+        if (idle.askedSince(burst.startedMs)) return
+        val shape = org.avmedia.gshockapi.io.TransferEndLink.setShape(burst.what) ?: return
+        idle.asked(burst.what, shape, "set", System.currentTimeMillis())
+        // Not carried into the next link: a drop before it went out cancels it.
+        command(GetSetMode.CONVOY, shape.frame(), OnDisconnect.CANCEL)
+    }
 
     /** This link's notification texts: its watch's gate (`3D`, the MTU) and one text at a time, held while a transfer runs. */
     val notifications: LinkNotifications = LinkNotifications(this) { transfers.busy }

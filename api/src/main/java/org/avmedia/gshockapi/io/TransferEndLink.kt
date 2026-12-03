@@ -59,10 +59,38 @@ data class LinkIdleShape(val minInterval: Int, val maxInterval: Int, val latency
 object TransferEndLink {
     @Volatile var shape: () -> LinkIdleShape = { LinkIdleShape.DEFAULT }
 
-    /** The shape to ask now, checked; one log line says what is asked after [what] and whether it is the default. */
-    fun frame(what: String, log: (String) -> Unit = { ConnectionKeepAlive.log(it) }): ByteArray = resolve(what, log).frame()
+    /**
+     * The shape to ask now, checked; one log line says what is asked after [what] and whether it is the default.
+     * [onAsked] hears the shape asked and its source ("default", "set", ...).
+     */
+    fun frame(
+        what: String,
+        log: (String) -> Unit = { ConnectionKeepAlive.log(it) },
+        onAsked: (LinkIdleShape, String) -> Unit = { _, _ -> },
+    ): ByteArray = resolve(what, log, onAsked).frame()
 
-    fun resolve(what: String, log: (String) -> Unit = { ConnectionKeepAlive.log(it) }): LinkIdleShape {
+    /**
+     * The set shape for the end points that ask nothing by default (a LifeLog read's END echo, the end of a settings
+     * read): null while the setting is the default, and nothing logged then; a shape that breaks the BLE limits is not
+     * asked (one line). Else one line "Link: idle shape asked after the [what]: ... (set)".
+     */
+    fun setShape(what: String, log: (String) -> Unit = { ConnectionKeepAlive.log(it) }): LinkIdleShape? {
+        val wanted = runCatching { shape() }.getOrElse { LinkIdleShape.DEFAULT }
+        if (wanted == LinkIdleShape.DEFAULT) return null
+        val problem = wanted.problem()
+        if (problem != null) {
+            log("Link: idle shape not asked after the $what: ${wanted.text()} refused: $problem")
+            return null
+        }
+        log("Link: idle shape asked after the $what: ${wanted.text()} (set)")
+        return wanted
+    }
+
+    fun resolve(
+        what: String,
+        log: (String) -> Unit = { ConnectionKeepAlive.log(it) },
+        onAsked: (LinkIdleShape, String) -> Unit = { _, _ -> },
+    ): LinkIdleShape {
         val wanted = runCatching { shape() }.getOrElse { LinkIdleShape.DEFAULT }
         val problem = wanted.problem()
         val used = if (problem == null) wanted else LinkIdleShape.DEFAULT
@@ -72,6 +100,7 @@ object TransferEndLink {
             else -> "set"
         }
         log("Link: idle shape asked after the $what: ${used.text()} ($source)")
+        onAsked(used, if (problem != null) "default" else source)
         return used
     }
 }

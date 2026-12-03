@@ -63,6 +63,35 @@ class TransferEndLinkTest {
 
     @Test fun aFailingSourceGivesTheDefault() {
         TransferEndLink.shape = { error("no settings") }
-        assertEquals(LinkIdleShape.DEFAULT, TransferEndLink.resolve("LifeLog transfer") {})
+        assertEquals(LinkIdleShape.DEFAULT, TransferEndLink.resolve("LifeLog transfer", {}))
+    }
+
+    @Test fun setShapeIsNullAndSilentWithTheDefault() {
+        TransferEndLink.shape = { LinkIdleShape.DEFAULT }
+        val lines = mutableListOf<String>()
+        assertNull(TransferEndLink.setShape("LifeLog read", lines::add))
+        assertEquals(emptyList<String>(), lines)
+    }
+
+    @Test fun setShapeGivesTheSetShapeWithItsLine() {
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        val lines = mutableListOf<String>()
+        assertEquals("04 01 F0 00 F0 00 00 00 DC 05", hex(TransferEndLink.setShape("settings read", lines::add)!!.frame()))
+        assertEquals(listOf("Link: idle shape asked after the settings read: 300 ms, latency 0, timeout 15 s (set)"), lines)
+    }
+
+    @Test fun setShapeRefusesAShapeOutsideTheLimits() {
+        TransferEndLink.shape = { LinkIdleShape(320, 320, 4, 400) }
+        val lines = mutableListOf<String>()
+        assertNull(TransferEndLink.setShape("settings read", lines::add))
+        assertEquals(1, lines.size)
+        assertTrue(lines[0], lines[0].startsWith("Link: idle shape not asked after the settings read: "))
+    }
+
+    @Test fun frameTellsWhatWasAsked() {
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        var heard: Pair<LinkIdleShape, String>? = null
+        TransferEndLink.frame("workout transfer", {}) { shape, source -> heard = shape to source }
+        assertEquals(LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) to "set", heard)
     }
 }

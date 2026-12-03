@@ -186,7 +186,12 @@ private class GShockManagerImpl(
                         "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(ms, latency, timeout / 100.0),
                     )
                 }
-                switchTimer.reported(System.currentTimeMillis(), ms)?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
+                val now = System.currentTimeMillis()
+                switchTimer.reported(now, ms)?.let {
+                    org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it)
+                    switchTimer.last?.let { s -> link().idle.switched(s) }
+                }
+                link().idle.reported(now, ms, latency, timeout)?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
                 intervalMs = ms
                 latencyEvents = latency
                 timeoutUnits = timeout
@@ -496,6 +501,8 @@ private class GShockManagerImpl(
             latencyEvents = null
             switchTimer.reset()
             timeoutUnits = null
+            // One line per link: its switches to the short interval and the idle shapes asked, to compare the settings.
+            link().idle.ended()?.let { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(it) }
 
             readCharacteristicHolder = null
             writeCharacteristicHolder = null

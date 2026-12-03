@@ -137,6 +137,7 @@ class LifeLogCloseTest {
     private val longInterval = "C:04 01 30 01 40 01 04 00 DC 05"
     private val ack = "C:07" + " 00".repeat(14)
     private val endEcho = "D:04 2E FF FF FF FF FF"
+    private val setFrame = "C:04 01 F0 00 F0 00 00 00 DC 05"
 
     @Before fun install() {
         H5600HealthIO.stepCounterSupported = { true }
@@ -214,6 +215,48 @@ class LifeLogCloseTest {
         read(watch)
         assertEquals(listOf(endEcho), afterEnd(watch))
         assertTrue(TestLog.recentEvents().any { it.endsWith("LifeLog end: END echoed (ending ECHO)") })
+    }
+
+    @Test fun withTheDefaultIdleShapeTheEchoEndingSendsNothingAfterTheEcho() {
+        reader.ending = LifeLogEnding.ECHO
+        TransferEndLink.shape = { LinkIdleShape.DEFAULT }
+        val watch = ClosingWatch()
+        read(watch)
+        assertEquals(listOf(endEcho), afterEnd(watch))
+        assertTrue("no idle shape frame: ${watch.writes}", watch.writes.none { it == longInterval })
+        assertTrue(TestLog.recentEvents().none { it.contains("idle shape asked") })
+    }
+
+    @Test fun aSetIdleShapeGoesOutOnceAfterTheEndEchoOnEachRead() {
+        reader.ending = LifeLogEnding.ECHO
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        try {
+            for (n in 1..2) {
+                val watch = ClosingWatch()
+                read(watch)
+                // Only the shape's frame, after the echo went out: no kind-4 query, no close sequence.
+                assertEquals("read $n: ${watch.writes}", listOf(endEcho, setFrame), afterEnd(watch))
+                assertEquals("read $n: once: ${watch.writes}", 1, watch.writes.count { it == setFrame })
+                assertTrue("read $n: ${watch.writes}", watch.writes.none { it == longInterval })
+            }
+            val lines = TestLog.recentEvents()
+            assertEquals(lines.toString(), 2, lines.count { it.endsWith("Link: idle shape asked after the LifeLog read: 300 ms, latency 0, timeout 15 s (set)") })
+        } finally {
+            TransferEndLink.shape = { LinkIdleShape.DEFAULT }
+        }
+    }
+
+    @Test fun aSetIdleShapeIsNotSentAfterAFailedAttemptWithTheEchoEnding() {
+        reader.ending = LifeLogEnding.ECHO
+        reader.stallMs = 300
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        try {
+            val watch = ClosingWatch(stall = true)
+            read(watch)
+            assertTrue(watch.writes.toString(), watch.writes.none { it == setFrame })
+        } finally {
+            TransferEndLink.shape = { LinkIdleShape.DEFAULT }
+        }
     }
 
     @Test fun onlyTheLastStalledAttemptAbortsAndClosesTheSession() {
