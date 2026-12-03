@@ -50,10 +50,23 @@ class ActivityItemCodecsTest {
     }
 
     @Test
+    fun autoLapIsBitZeroAndItsDistanceInTenthsOfAKilometre() {
+        val inner = byteArrayOf(0x40, 0x06, 0x0A, 0x00, 0x00, 0x00)
+        val s = RunMeasurementCodec.parse(inner)!!
+        assertEquals(false, s.autoLap)
+        assertEquals(true, s.trainingAlerts)
+        assertEquals(true, RunMeasurementCodec.parse(RunMeasurementCodec.withAutoLap(inner, true)!!)!!.autoLap)
+        val lap = RunMeasurementCodec.withLapDistance(inner, 25)!!
+        assertEquals(25, RunMeasurementCodec.parse(lap)!!.lapDistanceRaw)
+        assertEquals(null, RunMeasurementCodec.withLapDistance(inner, 101))
+        assertEquals(null, RunMeasurementCodec.withLapDistance(inner, 0))
+    }
+
+    @Test
     fun changingOneWrappedFlagChangesOneFrameByteOnlyAndKeepsTheUnknownBytes() {
         val item = ActivityItemCodec.parse(run, 1, 0x40)!!
         val inner = ActivityItemCodec.inner(run, item)
-        val after = ActivityItemCodec.withInner(run, item, RunMeasurementCodec.withAutoRunDetection(inner, true))!!
+        val after = ActivityItemCodec.withInner(run, item, RunMeasurementCodec.withTrainingAlerts(inner, true))!!
         assertEquals(setOf(3), changed(run, after))
         assertEquals(0b1110, after[3].toInt())
         assertEquals(ActivityItemCodec.touched(item, RunMeasurementCodec.FLAG_BYTES), changed(run, after))

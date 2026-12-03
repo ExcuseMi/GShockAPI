@@ -158,28 +158,43 @@ object ActivityItemCodec {
     fun touched(item: Item, innerBytes: Set<Int>): Set<Int> = innerBytes.map { it + item.offset - 1 }.toSet()
 }
 
-/** Run measurement (0x40) of one activity. Index 0 bit 1 auto pause, bit 2 auto run detection, bit 3 use the phone's location; 1-2 auto lap distance (unit not confirmed); 4 auto lap screen. */
+/**
+ * Run measurement (0x40) of one activity. Index 0: bit 0 auto lap, bit 1 auto pause, bit 2 training alerts (the watch's
+ * on/off for all alerts of the activity; on the GBX-H5600 it matches the watch's own TRAINING ALERT item), bit 3 use the
+ * phone's location (kept only on the bare 0x40 frame); 1-2 auto lap distance in 0.1 km (u16, 1 to 100); 4 auto lap screen.
+ */
 object RunMeasurementCodec {
     const val CODE = 0x40
     private const val MIN_INDEX = 4
+    private const val LAP = 1
     private const val PAUSE = 2
-    private const val DETECT = 4
+    private const val ALERTS = 4
     private const val LOCATION = 8
+    /** Auto lap distance range in 0.1 km: 0.1 to 10.0 km. */
+    val LAP_RANGE: IntRange = 1..100
 
-    data class Setting(val autoPause: Boolean, val autoRunDetection: Boolean, val phoneLocation: Boolean, val lapDistanceRaw: Int, val lapScreen: Int)
+    data class Setting(val autoPause: Boolean, val trainingAlerts: Boolean, val phoneLocation: Boolean, val lapDistanceRaw: Int, val lapScreen: Int, val autoLap: Boolean = false)
 
     fun parse(frame: ByteArray): Setting? {
         if (!Frame.hasIndex(frame, CODE, MIN_INDEX)) return null
         val flags = Frame.u8(frame, 0) ?: return null
         val distance = (Frame.u8(frame, 1) ?: return null) or ((Frame.u8(frame, 2) ?: return null) shl 8)
-        return Setting(flags and PAUSE != 0, flags and DETECT != 0, flags and LOCATION != 0, distance, Frame.u8(frame, 4) ?: return null)
+        return Setting(flags and PAUSE != 0, flags and ALERTS != 0, flags and LOCATION != 0, distance, Frame.u8(frame, 4) ?: return null, flags and LAP != 0)
     }
 
     fun withAutoPause(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, PAUSE, on)
 
-    fun withAutoRunDetection(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, DETECT, on)
+    fun withTrainingAlerts(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, ALERTS, on)
+
+    fun withAutoLap(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, LAP, on)
 
     fun withPhoneLocation(frame: ByteArray, on: Boolean): ByteArray? = withFlag(frame, LOCATION, on)
+
+    /** The auto lap distance in 0.1 km ([LAP_RANGE]). */
+    fun withLapDistance(frame: ByteArray, tenthsKm: Int): ByteArray? {
+        if (parse(frame) == null || tenthsKm !in LAP_RANGE) return null
+        return Frame.withBytes(frame, mapOf(1 to (tenthsKm and 0xFF), 2 to (tenthsKm shr 8)))
+    }
 
     private fun withFlag(frame: ByteArray, mask: Int, on: Boolean): ByteArray? {
         if (parse(frame) == null) return null
@@ -188,6 +203,7 @@ object RunMeasurementCodec {
     }
 
     val FLAG_BYTES: Set<Int> = setOf(1)
+    val LAP_BYTES: Set<Int> = setOf(2, 3)
 }
 
 /** Heart-rate switches of one activity (0x41): index 0 bit 2 in-zone notice, bit 3 use target, bit 4 zone alert; index 1 the target zone. Per activity the watch keeps only the alert bit and the zone (it drops the other two); the mode is watch-wide (bare 0x41, [HeartRateSettingCodec]). */
