@@ -103,6 +103,9 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** A reader of the same request within this time after an answer gets that answer, with no request of its own. */
         const val RECENT_MS = 2_000L
 
+        /** DST, home city and world time frames: a write of one may change the others. */
+        val TIED_CODES = setOf(0x1D, 0x1E, 0x1F)
+
         /** During one held stretch of the link (a sync) an answer is good for the rest of it, up to this long. */
         const val STRETCH_MAX_MS = 30_000L
 
@@ -172,6 +175,8 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         /** True once the request went out; [generation] is the answers' generation then (a write after it makes the answer old). */
         @Volatile var wentOut = false
         @Volatile var generation = -1L
+        /** The code's own write count when the request went out ([forgetWritten]): a write of that code since makes it old. */
+        @Volatile var codeGeneration = -1L
 
         init {
             deferred.invokeOnCompletion { sent.complete(Unit) }
@@ -179,7 +184,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     }
 
     /** An answer kept for readers of the same request that come soon after ([recent]). */
-    private class Answer(val frame: IntArray, val atMs: Long, val stretch: Long, val generation: Long)
+    private class Answer(val frame: IntArray, val atMs: Long, val stretch: Long, val generation: Long, val codeGeneration: Long = 0L)
 
     private val lock = Any()
     private var current: Pending? = null
@@ -210,12 +215,32 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         }
     }
 
+    /** Per code, what made its kept answer old: a command frame of that code written. */
+    private val codeGeneration = HashMap<Int, Long>()
+
+    /**
+     * A command frame of [code] went out: only the answers of that code are old (and of the codes it is tied to: the
+     * DST and home city frames 1D, 1E, 1F together). Other codes' answers stay good, so a connection setup that writes
+     * the time and its own frames between reads asks each setting once.
+     */
+    fun forgetWritten(code: Int) {
+        val codes = if (code in TIED_CODES) TIED_CODES else setOf(code)
+        synchronized(lock) {
+            for (c in codes) codeGeneration[c] = (codeGeneration[c] ?: 0L) + 1
+            if (answers.isNotEmpty()) answers.keys.removeAll { (it.take(2).toIntOrNull(16) ?: -1) in codes }
+        }
+    }
+
+    private fun codeGen(code: Int): Long = codeGeneration[code] ?: 0L
+
     /**
      * The answer to [key] that is still good: taken within [RECENT_MS], or during the held stretch that still runs
      * ([org.avmedia.gshockapi.link.LinkSpeedHold]) and within [STRETCH_MAX_MS]; [accept] must take it.
      */
     private fun recent(key: String, accept: (IntArray) -> Boolean): IntArray? {
-        val a = synchronized(lock) { answers[key]?.takeIf { it.generation == generation } } ?: return null
+        val a = synchronized(lock) {
+            answers[key]?.takeIf { it.generation == generation && it.codeGeneration == codeGen(key.take(2).toIntOrNull(16) ?: -1) }
+        } ?: return null
         val age = clock() - a.atMs
         val good = age in 0..RECENT_MS || (age in 0..STRETCH_MAX_MS && watchLink.fast.sameStretch(a.stretch))
         return if (good && accept(a.frame)) a.frame.copyOf() else null
@@ -326,7 +351,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     }
 
     private fun wentOut(pending: Pending) {
-        pending.generation = synchronized(lock) { generation }
+        synchronized(lock) { pending.generation = generation; pending.codeGeneration = codeGen(pending.code) }
         pending.wentOut = true
         sentCount++
         watchLink.fast.onRead()
@@ -399,7 +424,9 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         } else if (pending.accept(ints)) {
             // Kept for readers of the same request soon after, unless a write went out while it was asked.
             synchronized(lock) {
-                if (pending.wentOut && pending.generation == generation) answers[pending.key] = Answer(ints.copyOf(), clock(), watchLink.fast.stretch, generation)
+                if (pending.wentOut && pending.generation == generation && pending.codeGeneration == codeGen(pending.code)) {
+                    answers[pending.key] = Answer(ints.copyOf(), clock(), watchLink.fast.stretch, generation, pending.codeGeneration)
+                }
             }
             pending.deferred.complete(ints)
             WatchDataTap.setting(watchLink.watchInfo.name, ints, watchLink.key)
@@ -447,7 +474,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
             read = read,
             write = { frame ->
                 Timber.i("RawSettingIO write: ${frame.toHex()}")
-                forgetAnswers()
+                frame.firstOrNull()?.let { forgetWritten(it.toInt() and 0xFF) }
                 val ok = link.sendChecked(frame)
                 ConnectionKeepAlive.log("write 0x%02X tx %s: %s".format(frame[0].toInt() and 0xFF, frame.toHex(), if (ok) "confirmed" else "no write result"))
                 // The alarms' own read keeps its answer: a slot written here makes it stale (the next read asks the watch).
@@ -463,7 +490,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     /** Writes a full packet (first byte = code) to the watch, not waited for. */
     fun write(packet: IntArray) {
         Timber.i("RawSettingIO write: ${packet.toHex()}")
-        forgetAnswers()
+        packet.firstOrNull()?.let { forgetWritten(it) }
         link.sendPacket(packet)
     }
 }

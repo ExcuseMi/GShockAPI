@@ -161,10 +161,30 @@ class SyncSpeedTest {
         // After the write: the read-back's answer (newer than the write), never the one before it.
         assertEquals("13 07 00 00", hex(raw.readFrame(0x13)).take(11))
 
-        // A write of another code by another path: every kept answer is old.
+        // A write of the same code by another path: its kept answer is old.
         link.command(org.avmedia.gshockapi.ble.GetSetMode.SET, byteArrayOf(0x13, 0x09, 0x00, 0x00)).await()
         assertEquals("13 09 00 00", hex(raw.readFrame(0x13)).take(11))
         assertEquals(4, gatt.requests["13"]!!.get())
+    }
+
+    /** The connection setup writes the time and its own frames (39, 3A) between reads: they leave other codes' answers good. */
+    @Test fun aCommandWriteMakesOnlyItsOwnCodeOld() = runBlocking {
+        val (link, gatt) = link(followsAsks = true)
+        val raw = link.rawSettings
+        gatt.values[0x13] = "05 00 00"
+        gatt.values[0x1E] = "00 01 00"
+        raw.readFrame(0x13)
+        raw.readFrame(0x1E)
+        link.command(org.avmedia.gshockapi.ble.GetSetMode.SET, byteArrayOf(0x39, 0x01)).await()
+        link.command(org.avmedia.gshockapi.ble.GetSetMode.SET, byteArrayOf(0x09, 0xEA.toByte(), 0x07, 12, 3)).await()
+        raw.readFrame(0x13)
+        assertEquals("the setup's writes leave 0x13 as read", 1, gatt.requests["13"]!!.get())
+        // Home city, DST and world time are tied: a write of 1F makes 1E old too.
+        link.command(org.avmedia.gshockapi.ble.GetSetMode.SET, byteArrayOf(0x1F, 0x00)).await()
+        raw.readFrame(0x1E)
+        assertEquals(2, gatt.requests["1E"]!!.get())
+        raw.readFrame(0x13)
+        assertEquals(1, gatt.requests["13"]!!.get())
     }
 
     @Test fun aFrameTheWatchSentByItselfMakesTheKeptAnswerOld() = runBlocking {

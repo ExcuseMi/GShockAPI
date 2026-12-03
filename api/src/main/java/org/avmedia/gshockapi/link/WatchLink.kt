@@ -77,8 +77,12 @@ class WatchLink internal constructor(
         transport = WatchTransport { channel, frame ->
             // Each read of 0x28: its answer is told apart from a 0x28 the watch sends by itself.
             if (channel == WatchChannel.READ_REQUEST && frame.size == 1 && frame[0] == org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) conditions.asked()
-            // A write may change any setting: no answer read before it is given again ([LinkRawSettings]).
-            if (channel != WatchChannel.READ_REQUEST && channel != WatchChannel.NOTIFICATION) {
+            // A command frame changes its own code (the time, the setup's 39/3A/3B, a setting): only that code's kept
+            // answer is old. A write on another channel (transfers, texts) may change anything: no answer is given again.
+            if (channel == WatchChannel.ALL_FEATURES && frame.isNotEmpty()) {
+                rawSettings.forgetWritten(frame[0].toInt() and 0xFF)
+                fast.onWrite()
+            } else if (channel != WatchChannel.READ_REQUEST && channel != WatchChannel.NOTIFICATION) {
                 rawSettings.forgetAnswers()
                 fast.onWrite()
             }
