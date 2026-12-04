@@ -508,14 +508,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
                 "LifeLog read done: steps ${decoded.currentDaySteps} in %.1f s".format((System.currentTimeMillis() - requestStartedMs) / 1000.0),
             )
-            // Which sections came and the watch condition's pending bytes: shows whether a missing night follows a set flag.
-            runCatching {
-                val tags = decoded.raw?.let { H5600HealthDecoder.sectionTags(it, snapshot.second) }.orEmpty()
-                val nights = decoded.h5600?.sleep?.nights.orEmpty().filter { !it.isEmpty }.map { it.date }
-                val line = H5600HealthDecoder.sectionsLine(tags, transfer.watchCondition, nights)
-                Timber.i("H5600: %s", line)
-                org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, line)
-            }.onFailure { Timber.w(it, "H5600: the sections line failed") }
+            logSections(decoded, snapshot.second, transfer.watchCondition)
             // Workouts read before START are not read a second time after the LifeLog.
             WatchDataTap.lifeLog(link.watchInfo.name, link.key, snapshot.first, snapshot.second, transfer.watchCondition, decoded)
             if (!workoutsRead) runCatching { afterRead(transfer.watchCondition) }.onFailure { Timber.w(it, "H5600: the step after the read failed") }
@@ -599,6 +592,20 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         return null
     }
 
+    /**
+     * Which sections came and the watch condition's pending bytes: shows whether a missing night follows a set flag.
+     * [suffix] marks a read that stopped early (only its confirmed blocks).
+     */
+    private fun logSections(decoded: StepCounterData, announced: Map<Int, Int>, condition: ByteArray?, suffix: String = "") {
+        runCatching {
+            val tags = decoded.raw?.let { H5600HealthDecoder.sectionTags(it, announced) }.orEmpty()
+            val nights = decoded.h5600?.sleep?.nights.orEmpty().filter { !it.isEmpty }.map { it.date }
+            val line = H5600HealthDecoder.sectionsLine(tags, condition, nights) + suffix
+            Timber.i("H5600: %s", line)
+            org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, line)
+        }.onFailure { Timber.w(it, "H5600: the sections line failed") }
+    }
+
     /** After the watch reported ready: ends the attempt when no frame came for [stallMs]. */
     private suspend fun watchStall(transfer: Transfer) {
         transfer.lastActivityMs = System.currentTimeMillis()
@@ -641,6 +648,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
         if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged)
         WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept)
+        logSections(kept, announced, transfer.watchCondition, " (stopped early, $blocks confirmed blocks)")
         lastError =
             if (damaged != null) "A LifeLog block arrived damaged ($damaged). What came before it is kept; the rest is read at the next read."
             else "The watch stopped answering during the LifeLog read. What it had sent is kept; the rest is read at the next read."
