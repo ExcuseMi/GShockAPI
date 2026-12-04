@@ -20,13 +20,6 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
         const val SETUP_WAIT_MS = 20_000L
 
-        /**
-         * Whether the end of the setup of the watch [watch] (its link's key, the address) writes the time, for a
-         * connection of [kind] (the `0x10` answer's byte 8; null: not known). Only the kinds without the `0x39`
-         * exchange: on 13 and 14 the watch asks itself (`39 02`) and is always answered. Default: always, as before.
-         */
-        @Volatile var timeAtSetupFor: (watch: String, kind: Int?) -> Boolean = { _, _ -> true }
-
         /** The single-watch link's [isAutomaticConnect], for the current apps. New code asks its link's setup. */
         @Deprecated("Single-watch: ask the link's own setup (link.connection.setup)")
         fun isAutomaticConnect(): Boolean = WatchLink.connection.setup.isAutomaticConnect()
@@ -80,7 +73,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** The end of the setup, run on every connection (kind 14 included): the time and the DST values. */
     @Volatile var timeWriter: () -> Unit = {}
 
-    /** Whether the end of a setup without the `0x39` exchange writes the time ([timeAtSetupFor] with this link's key). */
+    /** Whether the end of a setup without the `0x39` exchange writes the time ([org.avmedia.gshockapi.casio.TimeAtSetup.decide] with this link's key). */
     @Volatile var timeAtSetup: (kind: Int?) -> Boolean = { true }
 
     /** Run at every [reset]: what else the link's owner forgets with the setup (the single-watch button answer). */

@@ -20,7 +20,7 @@ class TimeAtSetupTest {
 
     private val links = testLinks()
 
-    @After fun tearDown() { ConnectionSetup.timeAtSetupFor = { _, _ -> true } }
+    @After fun tearDown() { org.avmedia.gshockapi.casio.TimeAtSetup.decide = { _, _ -> true } }
 
     private fun answer(link: WatchLink, hex: String) =
         link.onNotification(CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID, SingleWatchLink.parseHex(hex))
@@ -44,7 +44,7 @@ class TimeAtSetupTest {
 
     @Test fun theAppDecidesPerWatchAndKind(): Unit = runBlocking {
         val asked = ArrayList<Pair<String, Int?>>()
-        ConnectionSetup.timeAtSetupFor = { w, k -> asked += w to k; k == 3 }
+        org.avmedia.gshockapi.casio.TimeAtSetup.decide = { w, k -> asked += w to k; k == 3 }
         setupEnd("T1", 4)
         assertTrue(TestLog.recentEvents().any { it.endsWith("time not written at the setup (kind 4)") })
         setupEnd("T2", 3)
