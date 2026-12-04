@@ -119,6 +119,14 @@ class H5600SettingsTest {
         Oracle(Keys.STEP_REMINDER, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.stepReminder }, { f, v -> BasicHealthFieldsCodec.withStepReminder(f, v as Boolean) }, basics, listOf(true, false)),
         Oracle(Keys.HOURLY_SIGNAL, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x20 != 0 } },
             { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x20 else f[12].toInt() and 0x20.inv()).toByte() } } }, basics, listOf(true, false)),
+        // Wear detection: bit 0x40 of the same byte as the hourly signal, read and written only while the basic settings are readable.
+        Oracle(Keys.WEAR_DETECTION, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x40 != 0 } },
+            { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x40 else f[12].toInt() and 0x40.inv()).toByte() } } },
+            basics + listOf(basic(0b0110_0100)), listOf(true, false)),
+        // Wrist side: bit 0x02 of the profile's flag byte (not inverted), in a profile frame of at least 10 bytes.
+        Oracle(Keys.WRIST_SIDE, setOf(1), { f -> if (f.size >= 10 && f[0] == 0x45.toByte()) (if (f[1].toInt() and 0x02 != 0) "right" else "left") else null },
+            { f, v -> if (f.size >= 10 && f[0] == 0x45.toByte() && v in listOf("left", "right")) f.copyOf().also { o -> o[1] = ((f[1].toInt() and 0x02.inv()) or (if (v == "right") 0x02 else 0)).toByte() } else null },
+            profiles + listOf(frame(0x45, 0x02, 0x8A, 0xFE, 0xFF, 0xFE, 0x79, 0xE6, 0xFC, 0xDB, 0x00)), listOf("left", "right", "middle")),
         Oracle(Keys.NIGHT_START, BasicHealthFieldsCodec.NIGHT_BYTES, { f -> t(BasicHealthFieldsCodec.parse(f)?.nightStart) },
             { f, v -> BasicHealthFieldsCodec.parse(f)?.let { BasicHealthFieldsCodec.withNightWindow(f, time(v), it.nightEnd) } }, basics, times),
         Oracle(Keys.NIGHT_END, BasicHealthFieldsCodec.NIGHT_BYTES, { f -> t(BasicHealthFieldsCodec.parse(f)?.nightEnd) },

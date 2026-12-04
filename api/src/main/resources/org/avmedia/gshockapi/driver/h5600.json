@@ -31,6 +31,7 @@
     }
   },
   "capabilities": [
+    "watch.modes", "profile.wrist_side", "sensors.wear_detection",
     "light.auto_light", "light.duration", "time.format", "time.weekday_language", "units.length", "steps.reminder", "sound.hourly_signal", "steps.goal", "sleep.night_start",
     "sleep.night_end", "sleep.bedtime", "sleep.wake_up", "hr.measurement", "hr.max", "hr.resting",
     "fitness.vo2max", "hr.max_by_you", "hr.resting_by_you", "fitness.vo2max_by_you", "fitness.training_background", "profile.height_cm", "profile.weight_kg", "profile.birth_date", "profile.sex",
@@ -42,6 +43,7 @@
     "timer.countdown", "breathing.duration_min", "targets.monthly_run_distance", "targets.monthly_run_time", "time.almanac_location"
   ],
   "code_only": {
+    "watch.modes": "0x52: 19 slots of function codes in the watch's order, used ones first, then 00; written whole (WatchModesCodec), Time and date (01) first. Which functions a model has is not in the frame. Not checked on a watch yet.",
     "time.sync": "Time, DST and world cities in a fixed order with the home location (0x24) in the middle; stamped when its turn comes.",
     "time.home_time": "The home city, read with today's per-link time code.",
     "time.world_cities": "One world city per key (time.world_cities.0, .1), read with today's per-link time code.",
@@ -78,6 +80,10 @@
     { "key": "steps.reminder", "type": "bool", "code": "0x13", "byte": 12, "mask": "0x02", "min_length": 17, "valid_with": ["sleep.night_start", "sleep.night_end"] },
     { "key": "sound.hourly_signal", "type": "bool", "code": "0x13", "byte": 12, "mask": "0x20", "min_length": 17, "valid_with": ["sleep.night_start", "sleep.night_end"], "verified": false,
       "note": "The hourly signal (a beep on the hour): bit 5 of the byte that holds the length unit and the step reminder. The family keeps it here, not in the first alarm (bit 0x80 of 0x15 is confirmed but reads back as 0 on the GBX-H5600). Not yet tried on the watch." },
+    { "key": "sensors.wear_detection", "type": "bool", "code": "0x13", "byte": 12, "mask": "0x40", "min_length": 17, "valid_with": ["sleep.night_start", "sleep.night_end"], "verified": false,
+      "note": "Wear detection: the back of the watch senses when it is worn. Bit 6 of the byte that holds the length unit, the step reminder and the hourly signal. The GBX-H5600 has only read it as 0 so far. Not checked on a watch yet." },
+    { "key": "profile.wrist_side", "type": "choice", "code": "0x45", "byte": 1, "mask": "0x02", "min_length": 10, "values": {"left": 0, "right": 1}, "verified": false,
+      "note": "The wrist the watch is worn on: bit 1 of the profile's flag byte (not inverted), beside sex (bit 0). Not checked on a watch yet." },
     { "key": "sleep.night_start", "type": "time", "code": "0x13", "byte": 13, "min_length": 17, "valid_with": ["sleep.night_end"],
       "note": "The window the watch reads sleep in. Written alone; the end stays as it is, and must be readable." },
     { "key": "sleep.night_end", "type": "time", "code": "0x13", "byte": 15, "min_length": 17, "valid_with": ["sleep.night_start"] },

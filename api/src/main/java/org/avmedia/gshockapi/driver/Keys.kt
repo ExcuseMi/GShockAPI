@@ -195,6 +195,19 @@ object Keys {
     /** The font of the time display: standard or classic (the GMW-BZ5000, gmw-bz5000.json). */
     val FONT = Key.of<String>("face.font")
 
+    /**
+     * The watch mode list (H5600 family, 0x52): function codes in the order the watch shows them, Time and date (01)
+     * first ([org.avmedia.gshockapi.io.WatchModesCodec]). Written whole, read back. Not checked on a watch yet.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WATCH_MODES: Key<List<Int>> = Key("watch.modes", List::class.java as Class<List<Int>>)
+
+    /** The wrist the watch is worn on: left or right (H5600 family, 0x45 byte 1 bit 0x02). Not checked on a watch yet. */
+    val WRIST_SIDE = Key.of<String>("profile.wrist_side")
+
+    /** The back of the watch senses when it is worn (H5600 family, 0x13 byte 12 bit 0x40). Not checked on a watch yet. */
+    val WEAR_DETECTION = Key.of<Boolean>("sensors.wear_detection")
+
     /** [WatchEvent.Data.kind] of a copy of a watch read ([org.avmedia.gshockapi.io.WatchDataTap.Read]). */
     const val WATCH_DATA = "watch_data"
 }

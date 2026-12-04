@@ -23,7 +23,8 @@ import org.avmedia.gshockapi.link.LinkState
 class H5600Driver(file: DataFile) : DataDriver(file) {
     private fun faces(conn: WatchConnection): Int = file.model(conn.name)?.faces ?: 3
 
-    override fun frameSetting(key: String): FrameSetting? = CODE_SETTINGS[key] ?: super.frameSetting(key)
+    override fun frameSetting(key: String): FrameSetting? =
+        CODE_SETTINGS[key] ?: WatchModesSetting.takeIf { it.key == key } ?: super.frameSetting(key)
 
     override suspend fun <T : Any> get(conn: WatchConnection, key: Key<T>): DriverResult<T> {
         unsupported(key, conn)?.let { return it }
