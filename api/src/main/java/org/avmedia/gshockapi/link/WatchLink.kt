@@ -133,43 +133,45 @@ class WatchLink internal constructor(
     val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key }, onLetGo = ::idleAfterStretch)
 
     /**
-     * The end of a held stretch (a settings read, the connection setup, a time sync), where the watch then idles: with a
-     * set idle shape ([TransferEndLink.setShape]) its frame goes out once, on convoy (the H5600 family only). Nothing with
-     * the default, as before. A stretch with a LifeLog read is left out (the read asks after its END echo, and nothing
-     * after a failed attempt), and so is one where a shape was asked already (a transfer's end).
+     * The end of a held stretch (a settings read, the connection setup, a time sync, a LifeLog read), 2 s after its last
+     * work, with the link still short: the watch takes the set idle shape then (field 0.1.324: an ask while short right
+     * at a transfer end gave 300 ms latency 0 in 0.5 s; asks on its idle 390 ms were ignored). With a set shape
+     * ([TransferEndLink.setShape]) its frame goes out once, on convoy (the H5600 family only); nothing with the default.
+     * Left out: a stretch whose LifeLog read did not end with END, a transfer that runs, and a shape asked already
+     * after the stretch's last work.
      */
     private fun idleAfterStretch(burst: LinkSpeedHold.Burst, works: Set<String>) {
         if (!watchInfo.info.hasStepCounter) return
-        if (LinkSpeedHold.LIFELOG_READ in works) return
-        if (idle.askedSince(burst.startedMs)) return
-        val shape = idleShapeToAsk(burst.what) ?: return
+        if (org.avmedia.gshockapi.io.TransferEndLink.isDefault()) return
+        if (idle.askedSince(burst.startedMs + burst.durationMs)) return
+        if (LinkSpeedHold.LIFELOG_READ in works && !transfers.lifeLog.lastReadDone) {
+            ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: its LifeLog read did not end with END")
+            return
+        }
+        if (transfers.busy) {
+            ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: a transfer runs")
+            return
+        }
+        val shape = org.avmedia.gshockapi.io.TransferEndLink.setShape(burst.what + linkNow()) ?: return
         idle.asked(burst.what, shape, "set", System.currentTimeMillis())
         // Not carried into the next link: a drop before it went out cancels it.
         command(GetSetMode.CONVOY, shape.frame(), OnDisconnect.CANCEL)
     }
 
-    /**
-     * The set idle shape to ask after the [what], logged; null with the default (nothing logged) and while the link is
-     * still short (the watch ignores the ask then, field 0.1.323: one line, the ask comes on its idle report instead).
-     */
-    internal fun idleShapeToAsk(what: String): org.avmedia.gshockapi.io.LinkIdleShape? {
-        if (org.avmedia.gshockapi.io.TransferEndLink.isDefault()) return null
-        val now = gatt.connectionIntervalMs()
-        if (now != null && now <= TransferLinkSpeed.SHORT_MS) {
-            val latency = gatt.connectionLatency()?.let { ", latency $it" } ?: ""
-            ConnectionKeepAlive.log(String.format(java.util.Locale.US, "Link: idle shape not asked after the %s: the link is still short (%.0f ms%s), asked on the watch's idle report", what, now, latency))
-            return null
-        }
-        return org.avmedia.gshockapi.io.TransferEndLink.setShape(what)
+    /** " (link 15 ms, latency 1)" for the ask's log line, "" while not reported. */
+    private fun linkNow(): String {
+        val ms = gatt.connectionIntervalMs() ?: return ""
+        val latency = gatt.connectionLatency()?.let { ", latency $it" } ?: ""
+        return String.format(java.util.Locale.US, " (link %.0f ms%s)", ms, latency)
     }
 
     /**
-     * Each interval report of this link ([org.avmedia.gshockapi.ble.IGShockManager]): with a set idle shape, a report of
-     * the watch's own idle interval (over 50 ms and not the set shape, e.g. 390 ms latency 4 on a new link) asks the set
-     * shape once. Not with the default, not while the link is short, not during a transfer or held work, and not within
-     * [idleReaskMs] of the last ask (a watch that answers with another shape is not asked on every report).
+     * The fallback: each interval report of this link ([org.avmedia.gshockapi.ble.IGShockManager]) of the watch's own
+     * idle interval (over 50 ms and not the set shape, e.g. 390 ms latency 4 on a new link) asks the set shape, once per
+     * link (field 0.1.324: the watch mostly ignores it there). Not with the default, while the link is short, during a
+     * transfer or held work, or when a shape was asked within [idleReaskMs].
      */
-    /** The shortest time between two idle shape asks on the watch's idle reports; a test seam. */
+    /** The shortest time between an ask and the fallback ask on an idle report; a test seam. */
     @Volatile internal var idleReaskMs: Long = 10_000L
 
     fun onIntervalReport(intervalMs: Double, latency: Int, nowMs: Long = System.currentTimeMillis()) {
@@ -178,6 +180,7 @@ class WatchLink internal constructor(
         if (shape.matches(intervalMs, latency)) return
         if (transfers.busy || fast.held) return
         if (idle.askedSince(nowMs - idleReaskMs)) return
+        if (!idle.takeFallback()) return
         val what = String.format(java.util.Locale.US, "watch's idle report (%.0f ms, latency %d)", intervalMs, latency)
         val asked = org.avmedia.gshockapi.io.TransferEndLink.setShape(what) ?: return
         idle.asked(what, asked, "set", nowMs)

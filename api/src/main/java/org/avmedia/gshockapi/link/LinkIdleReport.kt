@@ -23,6 +23,12 @@ class LinkIdleReport(private val giveUpMs: Long = LinkSwitchTimer.GIVE_UP_MS) {
         pending = ask
     }
 
+    private var fallbackUsed = false
+
+    /** True once per link: the fallback ask on the watch's idle report may go out. */
+    @Synchronized
+    fun takeFallback(): Boolean = !fallbackUsed.also { fallbackUsed = true }
+
     /** True when a shape was asked at or after [sinceMs] on this link. */
     @Synchronized
     fun askedSince(sinceMs: Long): Boolean = asks.any { it.atMs >= sinceMs }
@@ -51,7 +57,10 @@ class LinkIdleReport(private val giveUpMs: Long = LinkSwitchTimer.GIVE_UP_MS) {
      */
     @Synchronized
     fun ended(): String? {
-        if (asks.isEmpty() && switches.isEmpty()) return null
+        if (asks.isEmpty() && switches.isEmpty()) {
+            fallbackUsed = false
+            return null
+        }
         val sw = if (switches.isEmpty()) "no switch to the short interval" else {
             val times = switches.joinToString(", ") { s ->
                 val from = s.fromMs?.let { String.format(Locale.US, " from %.0f ms", it) + (s.fromLatency?.let { l -> " latency $l" } ?: "") } ?: ""
@@ -66,6 +75,7 @@ class LinkIdleReport(private val giveUpMs: Long = LinkSwitchTimer.GIVE_UP_MS) {
         asks.clear()
         switches.clear()
         pending = null
+        fallbackUsed = false
         return "Link summary: $sw; $ask"
     }
 }

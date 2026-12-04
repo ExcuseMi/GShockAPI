@@ -227,20 +227,17 @@ class LifeLogCloseTest {
         assertTrue(TestLog.recentEvents().none { it.contains("idle shape asked") })
     }
 
-    @Test fun aSetIdleShapeGoesOutOnceAfterTheEndEchoOnEachRead() {
+    @Test fun aSetIdleShapeIsNotSentRightAfterTheEndEcho() {
         reader.ending = LifeLogEnding.ECHO
         TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
         try {
             for (n in 1..2) {
                 val watch = ClosingWatch()
                 read(watch)
-                // Only the shape's frame, after the echo went out: no kind-4 query, no close sequence.
-                assertEquals("read $n: ${watch.writes}", listOf(endEcho, setFrame), afterEnd(watch))
-                assertEquals("read $n: once: ${watch.writes}", 1, watch.writes.count { it == setFrame })
-                assertTrue("read $n: ${watch.writes}", watch.writes.none { it == longInterval })
+                // The shape waits for the end of the read's stretch (2 s later), not the echo.
+                assertEquals("read $n: ${watch.writes}", listOf(endEcho), afterEnd(watch))
+                assertTrue("read $n ended with END", reader.lastReadDone)
             }
-            val lines = TestLog.recentEvents()
-            assertEquals(lines.toString(), 2, lines.count { it.endsWith("Link: idle shape asked after the LifeLog read: 300 ms, latency 0, timeout 15 s (set)") })
         } finally {
             TransferEndLink.shape = { LinkIdleShape.DEFAULT }
         }
@@ -254,6 +251,7 @@ class LifeLogCloseTest {
             val watch = ClosingWatch(stall = true)
             read(watch)
             assertTrue(watch.writes.toString(), watch.writes.none { it == setFrame })
+            assertTrue("a failed read is not done", !reader.lastReadDone)
         } finally {
             TransferEndLink.shape = { LinkIdleShape.DEFAULT }
         }

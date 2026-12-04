@@ -99,6 +99,10 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     /** How a transfer ends ([H5600LifeLogSync.ENDING]; a test seam). */
     @Volatile internal var ending: LifeLogEnding = H5600LifeLogSync.ENDING
 
+    /** The last read's last attempt ended with END (the set idle shape is asked after it, not after a failed read). */
+    @Volatile var lastReadDone: Boolean = false
+        internal set
+
     private class Transfer(
         val sync: H5600LifeLogSync,
         val zone: ZoneId,
@@ -335,6 +339,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     /** Up to [MAX_TRANSFER_ATTEMPTS] attempts; a dropped link ends them at once. */
     private suspend fun runAttempts(peek: Boolean, job: JobScope): StepCounterData {
+        lastReadDone = false
         // Set while every attempt so far ended at a damaged block before any block was confirmed.
         var damagedEveryTry: String? = null
         for (attempt in 1..MAX_TRANSFER_ATTEMPTS) {
@@ -447,6 +452,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             // without END: see [H5600LifeLogSync.failedAttemptEnd] (after the close sequence or the abort the next attempt
             // on the same link passed the handshake but the watch announced no data).
             if (!transfer.lost && outcome == "done") endTransfer(transfer, job)
+            lastReadDone = outcome == "done"
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             val failed =
                 when {
@@ -539,12 +545,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     private suspend fun endTransfer(transfer: Transfer, job: JobScope) {
         if (transfer.sync.ending == LifeLogEnding.ECHO) {
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: END echoed (ending ECHO)")
-            // With a set idle shape only its frame follows, once, after the echo went out (not the whole close sequence:
-            // with it a second read on the same link got no data). The default asks nothing here, as before.
-            link.idleShapeToAsk(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ)?.let { shape ->
-                link.idle.asked(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ, shape, "set", System.currentTimeMillis())
-                send(job, H5600Write(H5600Channel.CONVOY, shape.frame())).await()
-            }
+            // No idle shape right after the echo (field 0.1.323: a stalled read and three "not ready" reads followed it);
+            // a set shape is asked at the end of the read's stretch, 2 s later ([WatchLink] idleAfterStretch).
             return
         }
         val started = System.currentTimeMillis()
