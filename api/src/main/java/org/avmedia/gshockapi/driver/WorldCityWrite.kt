@@ -196,13 +196,25 @@ object WorldCityFrames {
 }
 
 /**
- * The world city write of the StandardProtocol families: which models have it ([slots]) and the write itself
- * ([write]). Only on the link; all at once while no time sync runs on that watch.
+ * The world city write of the StandardProtocol families and the H5600 family: which models have it ([slots]) and the
+ * write itself ([write]). Only on the link; all at once while no time sync runs on that watch.
  */
 object WorldCityWrite {
-    /** Data files whose frames are the ones of [WorldCityFrames]. The GMW-BZ5000 and GW-BX5600 send them bundled, MTG and OCW not checked. */
-    private val FAMILIES = setOf("gmw", "standard")
-    private val NOT_THESE = setOf("GMW-BZ5000")
+    /**
+     * Data files whose frames are the ones of [WorldCityFrames]. The GMW-BZ5000 and GW-BX5600 send them bundled, MTG and
+     * OCW not checked. The H5600 family (h5600.json): the same three registers for its one world clock, from the GBX-H5600's
+     * own `1D 00` answer (`1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF`: the pair 0-1, flags with bit 1 automatic, the city
+     * numbers, the FF tail) and the `1E 0n` / `1F 0n` reads the app makes of it today.
+     */
+    private val FAMILIES = setOf("gmw", "standard", "h5600")
+    private val NOT_THESE = setOf("GMW-BZ5000", "GBD-H2000", "DW-GH5600")
+
+    /** Families whose write is not checked on a watch yet: [checked] says so until the owner confirms it. */
+    private val NOT_CHECKED = setOf("h5600")
+
+    /** Whether the world city write of [advertisedName] was checked on a watch; false: not checked on a watch yet. */
+    fun checked(advertisedName: String): Boolean =
+        (Drivers.driverFor(advertisedName) as? DataDriver)?.file?.family !in NOT_CHECKED
 
     /** Models whose watch has fewer world clocks than the model table says. */
     private val WORLD_SLOTS = mapOf("DW-B5600" to 1)

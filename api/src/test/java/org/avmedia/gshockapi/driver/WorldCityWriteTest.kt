@@ -88,9 +88,36 @@ class WorldCityWriteTest {
         assertEquals(5, WorldCityWrite.slots("CASIO GMW-B5000"))
         assertEquals(1, WorldCityWrite.slots("CASIO GA-B2100"))
         assertEquals("a single world clock, whatever the model table says", 1, WorldCityWrite.slots("CASIO DW-B5600"))
-        for (name in listOf("CASIO GMW-BZ5000", "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO OCW-S400", "CASIO DW-H5600", "CASIO GBD-200")) {
+        assertEquals(1, WorldCityWrite.slots("CASIO GBX-H5600"))
+        assertEquals(1, WorldCityWrite.slots("CASIO DW-H5600"))
+        for (name in listOf("CASIO GMW-BZ5000", "CASIO GW-BX5600", "CASIO MTG-B1000", "CASIO OCW-S400", "CASIO GBD-200", "CASIO GBD-H2000", "CASIO DW-GH5600")) {
             assertEquals(name, 0, WorldCityWrite.slots(name))
         }
+        assertTrue(WorldCityWrite.checked("CASIO GW-B5600"))
+        assertTrue("not checked on a watch yet", !WorldCityWrite.checked("CASIO GBX-H5600"))
+    }
+
+    @Test fun theH5600WritesItsOneWorldCityThroughItsDriver() = runTest {
+        // The GBX-H5600's own 1D 00 answer (owner's watch, 2026-12-04): home and world clock automatic, the home city
+        // the phone's (76D6), the world city UTC (0000). Its 1E and 1F answers are not in the logs (personal): as UTC.
+        val gbx = TimeWatch("CASIO GBX-H5600", mutableMapOf(
+            "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
+            "1E 01" to bytes("1E 01 00 00 00 00 00"),
+            "1F 01" to bytes("1F 01 55 54 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
+        ))
+        val bound = BoundWatch(gbx, Drivers.driverFor(gbx.name))
+        assertTrue(bound.has(Keys.WORLD_CITY_SET))
+        val r = bound.set(Keys.WORLD_CITY_SET, listOf(WorldCity(1, "New York", "America/New_York")))
+        assertTrue(r.toString(), r is DriverResult.Ok)
+        assertEquals(1, gbx.locked)
+        assertEquals(listOf(
+            // Only the world clock's flags and number change; the home clock's stay as the watch has them.
+            "1D 00 01 02 02 D6 76 CA 00 FF FF FF FF FF FF",
+            "1E 01 CA 00 EC 04 01",
+            "1F 01 4E 45 57 20 59 4F 52 4B 00 00 00 00 00 00 00 00 00 00",
+        ), gbx.writes)
+        assertEquals(listOf("1D 00", "1E 01", "1F 01"), gbx.reads.takeLast(3))
+        assertTrue(bound.set(Keys.WORLD_CITY_SET, listOf(WorldCity(2, "Tokyo", "Asia/Tokyo"))) is DriverResult.Unsupported)
     }
 
     /** A watch in memory: its time registers by request (`1F 02`), the writes in order. */

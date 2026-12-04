@@ -46,6 +46,11 @@ class H5600Driver(file: DataFile) : DataDriver(file) {
                 @Suppress("UNCHECKED_CAST")
                 super.set(conn, key, asWritten(value as List<AlarmSlot>) as T)
             }
+            // World time: the watch's DST state, DST setting and name of its world city, read back. Not checked on a watch yet.
+            Keys.WORLD_CITY_SET -> {
+                @Suppress("UNCHECKED_CAST")
+                WorldCityWrite.write(conn, file, value as List<WorldCity>)
+            }
             Keys.FACE ->
                 if ((value as Int) > faces(conn)) DriverResult.Unsupported(key.id, "${DataFile.modelName(conn.name)} has faces 1 to ${faces(conn)}")
                 else super.set(conn, key, value)
