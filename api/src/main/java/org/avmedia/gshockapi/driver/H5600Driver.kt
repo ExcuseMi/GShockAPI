@@ -125,7 +125,13 @@ class H5600Driver(file: DataFile) : DataDriver(file) {
             ) { f, v -> ActivityListCodec.parse(f)?.let { ActivityListCodec.encode(f, ActivityListCodec.toggle(it, code, v as Boolean)) } }
         }
 
-        private val CODE_SETTINGS: Map<String, FrameSetting> = (PROFILE + ACTIVITIES).associateBy { it.key }
+        /** The countdown timer's start time in seconds (0x18 bytes 1 to 3). Not checked on a watch yet. */
+        private val TIMER: FrameSetting = CodeSetting(
+            Keys.COUNTDOWN_TIMER.id, org.avmedia.gshockapi.io.CountdownTimerCodec.CODE, org.avmedia.gshockapi.io.CountdownTimerCodec.BYTES,
+            org.avmedia.gshockapi.io.CountdownTimerCodec::seconds,
+        ) { f, v -> org.avmedia.gshockapi.io.CountdownTimerCodec.withSeconds(f, v as Int) }
+
+        private val CODE_SETTINGS: Map<String, FrameSetting> = (PROFILE + ACTIVITIES + TIMER).associateBy { it.key }
     }
 
     /**

@@ -75,6 +75,18 @@ object Keys {
     /** When the watch shows no notifications: always (never quiet), except_training, except_night, except_training_or_night, off. */
     val NOTIFICATION_OFF_AT_NIGHT = Key.of<String>("notifications.off_at_night")
 
+    /** Breathing exercise length in whole minutes (H5600 family, 0x18 byte 5). */
+    val BREATHING_MINUTES = Key.of<Int>("breathing.duration_min")
+
+    /** Monthly running goal: distance in tenths of a kilometre (0x43). */
+    val MONTHLY_RUN_DISTANCE = Key.of<Int>("targets.monthly_run_distance")
+
+    /** Monthly running goal: time in minutes (0x43). */
+    val MONTHLY_RUN_TIME = Key.of<Int>("targets.monthly_run_time")
+
+    /** The watch takes the phone's location for its sunrise and sunset at each time sync (0x24, inside [TIME]); an id only. */
+    const val ALMANAC_LOCATION = "time.almanac_location"
+
     // Code keys: settings whose layout a data file cannot say (the H5600 driver's code).
     /** Whole centimetres; the driver converts for a watch that counts in inches. */
     val HEIGHT_CM = Key.of<Int>("profile.height_cm")
@@ -87,6 +99,9 @@ object Keys {
 
     /** "male" or "female". */
     val SEX = Key.of<String>("profile.sex")
+
+    /** The countdown timer's start time in seconds, 1 to 3599 (H5600 family, 0x18 bytes 1 to 3). */
+    val COUNTDOWN_TIMER = Key.of<Int>("timer.countdown")
 
     /** One activity in the watch's activity list, on or off: `activities.running`, `activities.gym_workout`. */
     fun activity(name: String): Key<Boolean> = Key.of("activities.${word(name)}")

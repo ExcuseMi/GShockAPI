@@ -147,6 +147,8 @@ class LinkTime internal constructor(private val link: WatchLink) {
                     if (session) writeFrame(GmwFrames.SESSION_BEGIN)
                     writeDST()
                     writeDSTForWorldCities()
+                    // The H5600 family's place for the sunrise and sunset, where the vendor app writes it: only when the app gives one.
+                    link.io.h5600Settings.writeLocationInTimeSync()
                     val info = link.watchInfo.info
                     if (info.hasWorldCities) {
                         writeWorldCities()

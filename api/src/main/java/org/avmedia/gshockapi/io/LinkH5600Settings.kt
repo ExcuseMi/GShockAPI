@@ -80,12 +80,19 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
         if (isValid(latitude, longitude)) homeLocation = latitude to longitude
     }
 
-    /** The location write in the middle of a time sync. Never throws: a bad or missing location must not stop the time. */
+    /**
+     * The location write in the middle of a time sync: this link's [homeLocationProvider], else the app's [AlmanacLocation]
+     * for this watch, else the last location given. Nothing when none gives a place (the app's switch is off). Never
+     * throws: a bad or missing location must not stop the time. Not checked on a watch yet.
+     */
     fun writeLocationInTimeSync() {
         if (!isSupported()) return
-        val loc = runCatching { homeLocationProvider?.invoke() }.getOrNull()?.takeIf { isValid(it.first, it.second) }
-            ?: homeLocation ?: return
-        runCatching { setHomeLocation(loc.first, loc.second) }.onFailure { Timber.e(it, "0x24 location write failed") }
+        val provider = homeLocationProvider ?: AlmanacLocation.provider?.let { p -> { p(link.watchInfo.name) } }
+        val loc = if (provider != null) runCatching { provider() }.getOrNull()?.takeIf { isValid(it.first, it.second) } ?: return
+            else homeLocation ?: return
+        runCatching { setHomeLocation(loc.first, loc.second) }
+            .onSuccess { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("0x24 almanac location written in the time sync (not checked on a watch yet)") }
+            .onFailure { Timber.e(it, "0x24 location write failed") }
     }
 
     fun setHomeLocation(latitude: Double, longitude: Double) {

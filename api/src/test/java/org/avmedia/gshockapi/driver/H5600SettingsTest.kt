@@ -66,6 +66,10 @@ class H5600SettingsTest {
     private val physical = listOf(frame(0x4F, 3, 23, 15, 6, 45, 1, 190, 60, 45), frame(0x4F, 3, 23, 15, 6, 45, 0b001, 190, 60, 45, 0x77),
         frame(0x4F, 3, 23, 15, 6, 45, 0, 0, 0, 0), frame(0x4F, 9, 23, 15, 6, 45, 0, 190, 60, 45), frame(0x4F, 3, 99, 15, 6, 45), frame(0x4F, 3, 23, 15, 6, 61, 7, 250, 20, 95))
     private val steps = listOf(frame(0x43, 0x10, 0x27, 0x00, 9, 9, 7, 7, 7, 1, 1, 1, 1, 1, 0, 5, 1), frame(0x43, 0x10, 0x27, 0x00, 9), frame(0x43, 0x10, 0, 0, 9), frame(0x43, 1, 2))
+    private val targets = frame(0x43, 0x40, 0x1F, 0, 0, 0, 0xE8, 0x03, 0, 0x58, 0x02, 0, 0, 0, 0, 0, 0)
+    private val timers = listOf(frame(0x18, 0, 0x0A, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0), frame(0x18, 0, 1, 2, 0, 12), frame(0x18, 0, 1, 2, 0), frame(0x19, 0, 0, 0, 0, 3))
+    private fun le(f: ByteArray, at: Int, n: Int) = (0 until n).sumOf { (f[at + it].toInt() and 0xFF) shl (8 * it) }
+    private fun putLe(f: ByteArray, at: Int, n: Int, v: Int) = f.copyOf().also { o -> for (i in 0 until n) o[at + i] = (v shr (8 * i)).toByte() }
     private val smart = listOf(frame(0x50, 6, 30, 0b11, 30), frame(0x50, 6, 30, 0b01, 30, 1, 2, 3, 4), frame(0x50, 7, 0, 0b10, 15), frame(0x50, 6, 30, 0b00, 30),
         frame(0x50, 6, 30, 0b11, 30, 9), frame(0x50, 25, 0, 0b01, 30), frame(0x50, 6, 30, 0b01, 20), frame(0x50, 6, 30))
     private val sounds = listOf(frame(0x42, 0b1001, 0x05, 0x01, 0x02, 0x40, 2, 0x77), frame(0x42, 0b1111_1001, 0, 0, 0, 0, 1), frame(0x42, 0x0A, 0xFF, 0x7F, 0xFF, 0x7F),
@@ -135,6 +139,14 @@ class H5600SettingsTest {
         Oracle(Keys.VO2MAX_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.vo2maxByUser },
             { f, v -> PhysicalSettingsCodec.withByUser(f, PhysicalSettingsCodec.Measured.VO2MAX, v as Boolean) }, physical, listOf(true, false)),
         Oracle(Keys.STEP_GOAL, StepGoalCodec.BYTES, StepGoalCodec::parse, { f, v -> StepGoalCodec.withSteps(f, v as Int) }, steps, listOf(99, 100, 10_000, 12_345, 200_000, 200_001)),
+        // The monthly running goal: little-endian after the step goal, read only while the step goal is readable.
+        Oracle(Keys.MONTHLY_RUN_DISTANCE, setOf(6, 7, 8), { f -> if (f.size >= 10 && StepGoalCodec.parse(f) != null) le(f, 6, 3) else null },
+            { f, v -> if (f.size >= 10 && StepGoalCodec.parse(f) != null && v as Int in 0..100000) putLe(f, 6, 3, v) else null }, steps + listOf(targets), listOf(0, 1000, 100000, 100001, -1)),
+        Oracle(Keys.MONTHLY_RUN_TIME, setOf(9, 10), { f -> if (f.size >= 11 && StepGoalCodec.parse(f) != null) le(f, 9, 2) else null },
+            { f, v -> if (f.size >= 11 && StepGoalCodec.parse(f) != null && v as Int in 0..60000) putLe(f, 9, 2, v) else null }, steps + listOf(targets), listOf(0, 600, 60000, 60001)),
+        // Breathing length: byte 5 of the timer frame, written 1 to 10.
+        Oracle(Keys.BREATHING_MINUTES, setOf(5), { f -> if (f.size >= 6 && f[0] == 0x18.toByte()) f[5].toInt() and 0xFF else null },
+            { f, v -> if (f.size >= 6 && f[0] == 0x18.toByte() && v as Int in 1..10) f.copyOf().also { it[5] = v.toByte() } else null }, timers, listOf(0, 1, 3, 10, 11)),
         Oracle(Keys.SMART_ALARM_ON, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.on }, { f, v -> SmartAlarmCodec.withOn(f, v as Boolean) }, smart, listOf(true, false)),
         Oracle(Keys.SMART_ALARM_SNOOZE, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.snooze }, { f, v -> SmartAlarmCodec.withSnooze(f, v as Boolean) }, smart, listOf(true, false)),
         Oracle(Keys.SMART_ALARM_TIME, SmartAlarmCodec.TIME_BYTES, { f -> SmartAlarmCodec.parse(f)?.let { TimeOfDay(it.hour, it.minute) } },

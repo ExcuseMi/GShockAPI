@@ -7,7 +7,7 @@
   "code_driver": "org.avmedia.gshockapi.driver.H5600Driver",
   "about": "Frame positions count the command code as byte 0, as the requests and answers are on the wire. Every setting is written by read, change only its own bytes, write, read back. 'valid_with' names the settings of the same frame that must be readable too (when the frame has their bytes) before this one is read or written, as the frame's whole layout is checked today. 'verified': false means the layout is in the library code but the code itself says it is not confirmed on this family, or the value was not found in the code.",
   "models": [
-    { "name": "GBX-H5600", "module": "3586", "faces": 4, "capabilities_add": ["face.tide", "tide.send"], "capabilities_remove": ["notifications.pattern", "time.weekday_language"],
+    { "name": "GBX-H5600", "module": "3586", "faces": 4, "capabilities_add": ["face.tide", "tide.send"], "capabilities_remove": ["notifications.pattern", "time.weekday_language", "time.almanac_location"],
       "note": "Its 0x42 answer has no pattern byte. The weekday language byte of 0x13 is written but reads back as 0 (tried 2026-11-30)." },
     { "name": "DW-H5600", "module": "3516", "faces": 3 },
     { "name": "GM-H5600", "module": "3577", "faces": 3 },
@@ -38,7 +38,8 @@
     "face.number", "face.custom_item", "smart_alarm.on", "smart_alarm.snooze", "smart_alarm.time", "smart_alarm.window",
     "alarms", "activities.running", "activities.walking", "activities.gym_workout", "activities.interval_timer", "time.sync",
     "time.home_time", "time.world_cities", "time.dst", "battery.condition",
-    "steps.today", "lifelog", "sleep.records", "workouts", "notifications.text", "battery.level", "connection.button"
+    "steps.today", "lifelog", "sleep.records", "workouts", "notifications.text", "battery.level", "connection.button",
+    "timer.countdown", "breathing.duration_min", "targets.monthly_run_distance", "targets.monthly_run_time", "time.almanac_location"
   ],
   "code_only": {
     "time.sync": "Time, DST and world cities in a fixed order with the home location (0x24) in the middle; stamped when its turn comes.",
@@ -59,11 +60,13 @@
     "profile.weight_kg": "As profile.height_cm.",
     "profile.birth_date": "0x45 bytes 6 to 9, BCD under the inversion; a real calendar date from 1900 to 2100, as YYYY-MM-DD.",
     "profile.sex": "0x45 byte 1 bit 0 (0 male, 1 female), written only while the whole profile is readable.",
+    "timer.countdown": "0x18 bytes 1 to 3: hours, minutes, seconds of the timer's start time, in seconds 1 to 3599 (hours written 0). Not checked on a watch yet.",
+    "time.almanac_location": "0x24 00 01, latitude and longitude as big-endian doubles, then 04: the place of the sunrise and sunset, written inside time.sync when the app gives a place. The GBX-H5600 takes its place from the tide port instead. Not checked on a watch yet.",
     "activities.running": "0x53: the list of 14 slots; switching one activity on adds it at the end, off takes it out; the tail after slot 14 is sent back as read and not compared."
   },
   "settings": [
-    { "key": "light.auto_light", "type": "bool", "code": "0x13", "byte": 1, "mask": "0x04", "invert": true, "min_length": 3, "verified": false,
-      "note": "Set bit means off. The library code says this polarity is not confirmed on this family." },
+    { "key": "light.auto_light", "type": "bool", "code": "0x13", "byte": 1, "mask": "0x04", "invert": true, "min_length": 3,
+      "note": "Set bit means off; checked on the GBX-H5600." },
     { "key": "time.format", "type": "choice", "code": "0x13", "byte": 1, "mask": "0x01", "min_length": 3, "values": {"12h": 0, "24h": 1}, "verified": false,
       "note": "Bit 0 of the first flags byte, set for 24 hours, as on the other models' basic settings. Not yet checked by switching it on the watch." },
     { "key": "time.weekday_language", "type": "choice", "code": "0x13", "byte": 5, "min_length": 6, "values": {"english": 0, "spanish": 1, "french": 2, "german": 3, "italian": 4, "russian": 5},
@@ -93,6 +96,14 @@
     { "key": "fitness.vo2max_by_you", "type": "bool", "code": "0x4F", "byte": 6, "mask": "0x04", "min_length": 10, "valid_with": ["fitness.training_background"],
       "note": "As hr.max_by_you, for VO2max (fitness.vo2max)." },
     { "key": "steps.goal", "type": "uint", "code": "0x43", "byte": 1, "length": 3, "order": "little", "min_length": 4, "min": 100, "max": 200000 },
+    { "key": "targets.monthly_run_distance", "type": "uint", "code": "0x43", "byte": 6, "length": 3, "order": "little", "min_length": 10, "min": 0, "max": 100000, "range_on_read": false,
+      "valid_with": ["steps.goal"], "verified": false,
+      "note": "Monthly running goal, distance in tenths of a kilometre (whole kilometres times 10, as the vendor app writes it). Not checked on a watch yet." },
+    { "key": "targets.monthly_run_time", "type": "uint", "code": "0x43", "byte": 9, "length": 2, "order": "little", "min_length": 10, "min": 0, "max": 60000, "range_on_read": false,
+      "valid_with": ["steps.goal"], "verified": false,
+      "note": "Monthly running goal, time in minutes (whole hours times 60, as the vendor app writes it). Not checked on a watch yet." },
+    { "key": "breathing.duration_min", "type": "uint", "code": "0x18", "byte": 5, "min_length": 6, "min": 1, "max": 10, "range_on_read": false, "verified": false,
+      "note": "Breathing exercise length in minutes, in the timer frame (the vendor app writes this byte only). Read 3 on the GBX-H5600; values above 10 are not offered. Not checked on a watch yet." },
     { "key": "smart_alarm.on", "type": "bool", "code": "0x50", "byte": 3, "mask": "0x01", "min_length": 5, "clear_when_false": "0x02", "valid_with": ["smart_alarm.time"],
       "note": "Off also clears the snooze bit." },
     { "key": "smart_alarm.snooze", "type": "bool", "code": "0x50", "byte": 3, "mask": "0x02", "min_length": 5, "requires": "smart_alarm.on", "valid_with": ["smart_alarm.time"],
