@@ -3,6 +3,7 @@ package org.avmedia.gshockapi.io
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -106,12 +107,12 @@ class ActivityItemCodecsTest {
 
     @Test
     fun trainingAlertsParseAndOnlyTheRepeatBytesAreWritable() {
-        // index 0 = 9 (unknown), time1 300, time2 600, dist repeat 1, dist1 1000, dist2 2000, kcal repeat 2, kcal 50, alt repeat 0, alt 100
+        // time repeat 9, time1 300, time2 600, dist repeat 1, dist1 1000, dist2 2000, kcal repeat 2, kcal 50, alt repeat 0, alt 100
         val frame = bytes(0x54, 3, 0x55, 9, 0x2C, 0x01, 0x58, 0x02, 1, 0xE8, 0x03, 0xD0, 0x07, 2, 50, 0, 100)
         val item = ActivityItemCodec.parse(frame, 3, 0x55)!!
         val inner = ActivityItemCodec.inner(frame, item)
         val s = TrainingAlertCodec.parse(inner)!!
-        assertEquals(TrainingAlertCodec.Setting(300, 600, 1, 1000, 2000, 2, 50, 0, 100), s)
+        assertEquals(TrainingAlertCodec.Setting(300, 600, 1, 1000, 2000, 2, 50, 0, 100, 9), s)
         val after = ActivityItemCodec.withInner(frame, item, TrainingAlertCodec.withAltitudeRepeat(inner, 2))!!
         assertEquals(ActivityItemCodec.touched(item, TrainingAlertCodec.ALTITUDE_BYTES), changed(frame, after))
         assertNull(TrainingAlertCodec.withDistanceRepeat(inner, 11))
@@ -290,5 +291,102 @@ class ActivityItemCodecsTest {
         val back = tailFrame.copyOf().also { it[17] = 0x00 }
         assertTrue(ActivityListCodec.sameSlots(back, written))
         assertTrue(!ActivityListCodec.sameSlots(tailFrame.copyOf().also { it[3] = 6 }, written))
+    }
+
+    // Running, class 0x40: auto pause + training alerts, lap 1.0 km, 0xEE unknown, lap screen 1.
+    private val running40 = bytes(0x54, 0x01, 0x40, 0x06, 0x0A, 0x00, 0xEE, 0x01)
+
+    @Test
+    fun requestIs54ZeroActivityClassZero() {
+        assertArrayEquals(bytes(0x54, 0, 0x01, 0x40, 0), ActivityItemCodec.request(ActivityItemCodec.RUNNING, ActivityItemCodec.RUN))
+        assertArrayEquals(bytes(0x54, 0, 0x0E, 0x55, 0), ActivityItemCodec.request(ActivityItemCodec.INTERVAL_TIMER, ActivityItemCodec.TRAINING_ALERT))
+    }
+
+    @Test
+    fun innerFrameRoundTripsThroughTheWrapper() {
+        val inner = ActivityItemCodec.inner(running40, ActivityItemCodec.parse(running40, 0x01, 0x40)!!)
+        assertArrayEquals(bytes(0x40, 0x06, 0x0A, 0x00, 0xEE, 0x01), inner)
+        assertArrayEquals(running40, ActivityItemCodec.frame(0x01, inner))
+        assertNull(ActivityItemCodec.parse(bytes(0x53, 0x01, 0x40, 0x06), 0x01, 0x40))
+        assertNull(ActivityItemCodec.parse(bytes(0x54, 0x01, 0x40), 0x01, 0x40))
+    }
+
+    @Test
+    fun runMeasurementLapScreenAndPhoneLocation() {
+        val inner = ActivityItemCodec.inner(running40, ActivityItemCodec.parse(running40, 0x01, 0x40)!!)
+        assertEquals(RunMeasurementCodec.Setting(true, true, false, 10, 1, false), RunMeasurementCodec.parse(inner))
+        val screen = RunMeasurementCodec.withLapScreen(inner, 0)!!
+        assertEquals(0, RunMeasurementCodec.parse(screen)!!.lapScreen)
+        assertEquals(RunMeasurementCodec.LAP_SCREEN_BYTES, changed(inner, screen))
+        assertNull(RunMeasurementCodec.withLapScreen(inner, 2))
+        assertTrue(RunMeasurementCodec.parse(RunMeasurementCodec.withPhoneLocation(inner, true)!!)!!.phoneLocation)
+    }
+
+    @Test
+    fun heartRateZoneAlertIsBitFour() {
+        val inner = bytes(0x41, 0x01, 0x03, 0x00, 0x00)
+        assertFalse(HeartRateFlagsCodec.parse(inner)!!.zoneAlert)
+        val alert = HeartRateFlagsCodec.withZoneAlert(inner, true)!!
+        assertEquals(0x11, alert[1].toInt())
+        assertEquals(HeartRateFlagsCodec.FLAG_BYTES, changed(inner, alert))
+        assertEquals(1..5, HeartRateFlagsCodec.ZONES)
+        assertNull(HeartRateFlagsCodec.withZone(inner, 6))
+    }
+
+    @Test
+    fun trainingAlertLayoutAndTimeRepeat() {
+        val inner = bytes(0x55, 3, 0x1E, 0, 0x3C, 0, 255, 0xE8, 0x03, 0xD0, 0x07, 0, 50, 1, 100)
+        assertEquals(TrainingAlertCodec.Setting(30, 60, 255, 1000, 2000, 0, 50, 1, 100, 3), TrainingAlertCodec.parse(inner))
+        val time = TrainingAlertCodec.withTimeRepeat(inner, 10)!!
+        assertEquals(TrainingAlertCodec.TIME_BYTES, changed(inner, time))
+        assertEquals(10, TrainingAlertCodec.parse(time)!!.timeRepeat)
+        assertEquals(TrainingAlertCodec.DISTANCE_BYTES, changed(inner, TrainingAlertCodec.withDistanceRepeat(inner, 0)!!))
+        assertEquals(TrainingAlertCodec.ALTITUDE_BYTES, changed(inner, TrainingAlertCodec.withAltitudeRepeat(inner, 2)!!))
+        assertNull(TrainingAlertCodec.withTimeRepeat(inner, 11))
+        assertNull(TrainingAlertCodec.withTimeRepeat(inner, 254))
+        assertNull(TrainingAlertCodec.parse(inner.copyOf(14)))
+    }
+
+    private suspend fun update(watch: Watch, activity: Int, cls: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?) =
+        ActivityItemCodec.update(SafeSettingWrite({ null }, watch::write), watch::read, activity, cls, touched, change)
+
+    @Test
+    fun updateWritesTheWrappedFrameAndReadsBack() = runBlocking {
+        val watch = Watch(running40)
+        val result = update(watch, 0x01, 0x40, RunMeasurementCodec.FLAG_BYTES) { RunMeasurementCodec.withAutoLap(it, true) }
+        assertEquals(SettingWriteResult.Done, result)
+        assertArrayEquals(bytes(0x54, 0x01, 0x40, 0x07, 0x0A, 0x00, 0xEE, 0x01), watch.writes.single())
+    }
+
+    @Test
+    fun updateKeepsTheShiftedShapeOfTheAnswer() = runBlocking {
+        val watch = Watch(bytes(0x54, 0x00, 0x01, 0x40, 0x06, 0x0A, 0x00, 0xEE, 0x01))
+        val result = update(watch, 0x01, 0x40, RunMeasurementCodec.FLAG_BYTES) { RunMeasurementCodec.withAutoLap(it, true) }
+        assertEquals(SettingWriteResult.Done, result)
+        assertArrayEquals(bytes(0x54, 0x00, 0x01, 0x40, 0x07, 0x0A, 0x00, 0xEE, 0x01), watch.writes.single())
+    }
+
+    @Test
+    fun aDroppedWriteIsReportedByTheReadBack() = runBlocking {
+        // Gym workout refuses auto pause: the write is confirmed, the value is not kept.
+        val watch = Watch(bytes(0x54, 0x06, 0x40, 0x04, 0x0A, 0x00, 0x00, 0x00), keeps = false)
+        val result = update(watch, 0x06, 0x40, RunMeasurementCodec.FLAG_BYTES) { RunMeasurementCodec.withAutoPause(it, true) }
+        assertTrue(result is SettingWriteResult.Failed)
+    }
+
+    @Test
+    fun aChangeOutsideTheTouchedBytesIsRefused() = runBlocking {
+        val watch = Watch(running40)
+        val result = update(watch, 0x01, 0x40, RunMeasurementCodec.FLAG_BYTES) { RunMeasurementCodec.withLapDistance(it, 25) }
+        assertTrue(result is SettingWriteResult.Failed)
+        assertTrue(watch.writes.isEmpty())
+    }
+
+    @Test
+    fun noAnswerChangesNothing() = runBlocking {
+        val result = ActivityItemCodec.update(SafeSettingWrite({ null }, { error("no write") }), { null }, 0x01, 0x40, RunMeasurementCodec.FLAG_BYTES) {
+            RunMeasurementCodec.withAutoLap(it, true)
+        }
+        assertTrue(result is SettingWriteResult.Failed)
     }
 }
