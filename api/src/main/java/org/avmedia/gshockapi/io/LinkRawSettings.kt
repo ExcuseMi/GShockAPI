@@ -39,6 +39,9 @@ interface SettingLink {
 
     /** A full packet; true when the watch confirmed the write. */
     suspend fun sendChecked(bytes: ByteArray): Boolean
+
+    /** [sendChecked] with the GATT status of a refused write, when one came. */
+    suspend fun sendWrite(bytes: ByteArray): org.avmedia.gshockapi.casio.WriteResult = org.avmedia.gshockapi.casio.WriteResult(sendChecked(bytes))
 }
 
 /** The wire of one link: each request and packet is a command job on that link. */
@@ -65,10 +68,12 @@ internal class LinkSettingWire(private val link: WatchLink) : SettingLink {
         link.command(GetSetMode.SET, Utils.byteArrayOfIntArray(packet))
     }
 
-    override suspend fun sendChecked(bytes: ByteArray): Boolean =
+    override suspend fun sendChecked(bytes: ByteArray): Boolean = sendWrite(bytes).ok
+
+    override suspend fun sendWrite(bytes: ByteArray): org.avmedia.gshockapi.casio.WriteResult =
         when (val out = link.command(GetSetMode.SET, bytes.copyOf()).await()) {
-            is JobOutcome.Done -> out.value.ok
-            is JobOutcome.Failed -> false.also { ConnectionKeepAlive.log("request %02X: %s".format(bytes.firstOrNull() ?: 0, out.detail)) }
+            is JobOutcome.Done -> org.avmedia.gshockapi.casio.WriteResult(out.value.ok, out.value.status)
+            is JobOutcome.Failed -> org.avmedia.gshockapi.casio.WriteResult(false).also { ConnectionKeepAlive.log("request %02X: %s".format(bytes.firstOrNull() ?: 0, out.detail)) }
         }
 }
 
@@ -92,6 +97,13 @@ internal class LinkSettingWire(private val link: WatchLink) : SettingLink {
 class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     companion object {
         private const val TRIES = 1
+
+        /** How a checked write ended, in the log's words: confirmed, refused by the watch (its GATT status), or no write result. */
+        fun writeWords(result: org.avmedia.gshockapi.casio.WriteResult): String = when {
+            result.ok -> "confirmed"
+            result.status != null -> "write refused (status ${result.status})"
+            else -> "no write result"
+        }
 
         /** The alarm frames (0x15, 0x16) and the cache key of their read ([LinkAlarms]). */
         private val ALARM_CODES = setOf(0x15, 0x16)
@@ -473,19 +485,28 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         SafeSettingWrite(
             read = read,
             write = { frame ->
-                Timber.i("RawSettingIO write: ${frame.toHex()}")
-                frame.firstOrNull()?.let { forgetWritten(it.toInt() and 0xFF) }
-                val ok = link.sendChecked(frame)
-                ConnectionKeepAlive.log("write 0x%02X tx %s: %s".format(frame[0].toInt() and 0xFF, frame.toHex(), if (ok) "confirmed" else "no write result"))
+                val result = writeChecked(frame)
                 // The alarms' own read keeps its answer: a slot written here makes it stale (the next read asks the watch).
                 if (((frame.firstOrNull()?.toInt() ?: 0) and 0xFF) in ALARM_CODES) watchLink.cache.remove(ALARMS_CACHE_KEY)
-                if (!ok) throw WriteNotConfirmed("no write result")
+                if (!result.ok) throw WriteNotConfirmed(writeWords(result), result.status)
             },
             settle = { delay(settleMs) },
         )
 
     /** Runs [block] holding the per-code lock of [modifySafe] (for packets read through another IO). */
     suspend fun <T> withLock(code: Int, block: suspend () -> T): T = locks.getOrPut(code) { Mutex() }.withLock { block() }
+
+    /**
+     * Writes a full packet (first byte = code) and waits for its write result; the log line says confirmed, write
+     * refused (with the GATT status) or no write result.
+     */
+    suspend fun writeChecked(frame: ByteArray): org.avmedia.gshockapi.casio.WriteResult {
+        Timber.i("RawSettingIO write: ${frame.toHex()}")
+        frame.firstOrNull()?.let { forgetWritten(it.toInt() and 0xFF) }
+        val result = link.sendWrite(frame)
+        ConnectionKeepAlive.log("write 0x%02X tx %s: %s".format(frame[0].toInt() and 0xFF, frame.toHex(), writeWords(result)))
+        return result
+    }
 
     /** Writes a full packet (first byte = code) to the watch, not waited for. */
     fun write(packet: IntArray) {

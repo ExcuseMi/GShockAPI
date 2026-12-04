@@ -39,11 +39,17 @@ class FakeSettingLink : SettingLink {
         packets += packet.toList()
     }
 
+    /** The GATT status of a write this fake refuses (with [confirm] false); null: no write result came. */
+    var status: Int? = null
+
     override suspend fun sendChecked(bytes: ByteArray): Boolean {
         checked += bytes.map { it.toInt() and 0xFF }
         onChecked(bytes)
         return confirm
     }
+
+    override suspend fun sendWrite(bytes: ByteArray): org.avmedia.gshockapi.casio.WriteResult =
+        org.avmedia.gshockapi.casio.WriteResult(sendChecked(bytes), status)
 }
 
 /** The one settings reader: moved from the app's RawWatchRequestTest (same bytes, same outcomes), plus the single write path. */
@@ -339,6 +345,30 @@ class RawSettingIOTest {
         RawSettingIO.link = queued
         val reply = RawSettingIO.read(byteArrayOf(0x50), 400)
         assertArrayEquals(byteArrayOf(0x50, 1, 2), reply.frame)
+    }
+
+    @Test fun aWriteTheWatchRefusesIsLoggedWithItsStatusAndReportedAsRefused() = runBlocking {
+        org.avmedia.gshockapi.log.TestLog.install()
+        org.avmedia.gshockapi.log.TestLog.clear()
+        link.confirm = false
+        link.status = 3
+        link.onRequest = { notify("0x50 01 02") }
+        val result = RawSettingIO.modifySafe(0x50, setOf(2)) { f -> f.also { it[2] = 9 } }
+        assertEquals(SettingWriteResult.Failed(SafeSettingWrite.REFUSED), result)
+        val events = org.avmedia.gshockapi.log.TestLog.recentEvents()
+        assertTrue(events.toString(), events.any { it.endsWith("write 0x50 tx 50 01 09: write refused (status 3)") })
+    }
+
+    @Test fun theAlmanacPlaceIsAWriteWithItsResult() = runBlocking {
+        org.avmedia.gshockapi.log.TestLog.install()
+        org.avmedia.gshockapi.log.TestLog.clear()
+        val frame = LinkH5600Settings.homeLocationFrame(52.0, 4.5)
+        assertTrue(WatchLink.rawSettings.writeChecked(frame).ok)
+        assertEquals(frame.map { it.toInt() and 0xFF }, link.checked.single())
+        assertTrue(link.packets.isEmpty())
+        link.confirm = false
+        assertEquals("no write result", LinkRawSettings.writeWords(WatchLink.rawSettings.writeChecked(frame)))
+        assertTrue(org.avmedia.gshockapi.log.TestLog.recentEvents().any { it.contains("write 0x24 tx 24 00 01") && it.endsWith(": no write result") })
     }
 
     @Test fun anFFForAnotherCodeIsNotTheRefusalOfTheWaitingRead() = runBlocking {

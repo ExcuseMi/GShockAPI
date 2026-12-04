@@ -145,6 +145,27 @@ class WatchQueueTest {
         assertTrue(lines.single().contains("not supported"))
     }
 
+    @Test fun aRefusedWriteCarriesItsGattStatusIntoTheOutcomeAndTheLog() = runBlocking {
+        val refusing = WatchQueue(scope, object : WatchTransport {
+            override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = false
+
+            override suspend fun writeResult(channel: WatchChannel, frame: ByteArray): WriteResult = WriteResult(false, 3)
+        }, readTimeoutMs = 400)
+        val out = refusing.enqueue(GetSetMode.SET, b(0x13, 1)).await()
+        assertFalse(out.ok)
+        assertEquals(3, out.status)
+        assertEquals("The watch refused the write (GATT status 3).", out.reason)
+        assertTrue(TestLog.recentEvents().toString(), TestLog.recentEvents().any { it.endsWith("request 13 failed: The watch refused the write (GATT status 3).") })
+    }
+
+    @Test fun aWriteWithoutWriteResultKeepsItsWords() = runBlocking {
+        transport.ok = false
+        val out = queue.enqueue(GetSetMode.SET, b(0x13, 1)).await()
+        assertFalse(out.ok)
+        assertEquals(null, out.status)
+        assertEquals("The write to the watch failed.", out.reason)
+    }
+
     @Test fun theSmartAlarmAnswerOfFiveBytesIsLongEnough() = runBlocking {
         val read = queue.enqueue(GetSetMode.GET, b(0x50))
         waitFor("the read request") { sentCodes() == listOf(0x50) }

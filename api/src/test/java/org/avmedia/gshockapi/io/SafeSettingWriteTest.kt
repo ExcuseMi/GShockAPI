@@ -122,4 +122,26 @@ class SafeSettingWriteTest {
         val result = w.update(0x4F, PhysicalSettingsCodec.BEDTIME_BYTES) { PhysicalSettingsCodec.withBedtime(it, 22, 0) }
         assertEquals(SettingWriteResult.Unconfirmed, result)
     }
+
+    @Test
+    fun aRefusedWriteWithoutReadBackIsRefusedNotUnconfirmed() = runBlocking {
+        var reads = 0
+        val w = SafeSettingWrite(read = { if (reads++ == 0) original else null }, write = { throw WriteNotConfirmed("write refused (status 3)", 3) })
+        val result = w.update(0x4F, PhysicalSettingsCodec.BEDTIME_BYTES) { PhysicalSettingsCodec.withBedtime(it, 22, 0) }
+        assertEquals(SettingWriteResult.Failed(SafeSettingWrite.REFUSED), result)
+    }
+
+    @Test
+    fun aRefusedWriteWhoseReadBackShowsTheOldValueIsRefused() = runBlocking {
+        val w = SafeSettingWrite(read = { original }, write = { throw WriteNotConfirmed("write refused (status 3)", 3) })
+        val result = w.update(0x4F, PhysicalSettingsCodec.BEDTIME_BYTES) { PhysicalSettingsCodec.withBedtime(it, 22, 0) }
+        assertEquals(SettingWriteResult.Failed(SafeSettingWrite.REFUSED), result)
+    }
+
+    @Test
+    fun theLogWordsOfAWriteResult() {
+        assertEquals("confirmed", LinkRawSettings.writeWords(org.avmedia.gshockapi.casio.WriteResult(true)))
+        assertEquals("write refused (status 3)", LinkRawSettings.writeWords(org.avmedia.gshockapi.casio.WriteResult(false, 3)))
+        assertEquals("no write result", LinkRawSettings.writeWords(org.avmedia.gshockapi.casio.WriteResult(false)))
+    }
 }

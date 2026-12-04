@@ -77,9 +77,9 @@ object H5600SettingsIO {
      * so the watch recalculates sunrise/sunset with the location already in place.
      * Never throws: a bad or missing location must not stop the time from being set.
      */
-    fun writeLocationInTimeSync() = one.writeLocationInTimeSync()
+    suspend fun writeLocationInTimeSync() = one.writeLocationInTimeSync()
 
-    fun setHomeLocation(latitude: Double, longitude: Double) = one.setHomeLocation(latitude, longitude)
+    suspend fun setHomeLocation(latitude: Double, longitude: Double) = one.setHomeLocation(latitude, longitude)
 
     // ---- Sound mode (0x42) ----
 

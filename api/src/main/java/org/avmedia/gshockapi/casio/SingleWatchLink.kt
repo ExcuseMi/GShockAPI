@@ -111,6 +111,8 @@ object WatchLink {
     fun setTransport(transport: WatchTransport) {
         link.gatt = transport as? LinkGatt ?: object : LinkGatt {
             override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = transport.write(channel, frame)
+
+            override suspend fun writeResult(channel: WatchChannel, frame: ByteArray): WriteResult = transport.writeResult(channel, frame)
         }
     }
 

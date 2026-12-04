@@ -19,8 +19,11 @@ sealed class SettingWriteResult {
     data class Failed(val message: String) : SettingWriteResult()
 }
 
-/** Thrown by a write function when the watch did not confirm the write (no write result, or a failed one). */
-class WriteNotConfirmed(message: String) : Exception(message)
+/**
+ * Thrown by a write function when the watch did not confirm the write: no write result ([status] null), or a write the
+ * watch refused ([status] is its GATT status).
+ */
+class WriteNotConfirmed(message: String, val status: Int? = null) : Exception(message)
 
 /**
  * Read, change, write, read back. Used for every write to a watch setting, because the watch is the only
@@ -31,7 +34,8 @@ class WriteNotConfirmed(message: String) : Exception(message)
  * 4. write, wait [settle], read again, and compare with the expected frame using [matches] (default: the whole frame).
  * A read-back is only a safety check after the write result: no answer to it is not a failure ([SettingWriteResult.Written]);
  * a different value is reported once and never retried. A write without a write result is no refusal either: the
- * read-back decides (the same value: done, another value: not kept, no answer: [SettingWriteResult.Unconfirmed]).
+ * read-back decides (the same value: done, another value: not kept, no answer: [SettingWriteResult.Unconfirmed]). A write
+ * the watch refused ([WriteNotConfirmed.status]) is [REFUSED] unless the read-back shows the new value.
  * No code here knows a layout.
  */
 class SafeSettingWrite(
@@ -39,6 +43,11 @@ class SafeSettingWrite(
     private val write: suspend (frame: ByteArray) -> Unit,
     private val settle: suspend () -> Unit = {},
 ) {
+    companion object {
+        /** The write failed with a GATT status (the watch refused it, for example in a state that takes no changes). */
+        const val REFUSED = "The watch refused the change. Nothing was changed."
+    }
+
     suspend fun update(
         code: Int,
         touched: Set<Int>,
@@ -69,17 +78,22 @@ class SafeSettingWrite(
             return SettingWriteResult.Failed("The change would alter other bytes. Nothing was changed.")
         }
         if (after.contentEquals(before)) return SettingWriteResult.Unchanged
+        var refused = false
         val confirmed =
             try {
                 write(after)
                 true
             } catch (e: WriteNotConfirmed) {
+                refused = e.status != null
                 false
             }
         settle()
-        val back = readValue() ?: return if (confirmed) SettingWriteResult.Written else SettingWriteResult.Unconfirmed
+        val back = readValue()
+            ?: return if (confirmed) SettingWriteResult.Written else if (refused) SettingWriteResult.Failed(REFUSED) else SettingWriteResult.Unconfirmed
         return if (matches(back, expectedBack(before, after))) {
             SettingWriteResult.Done
+        } else if (refused) {
+            SettingWriteResult.Failed(REFUSED)
         } else {
             SettingWriteResult.Failed("The watch did not keep the change. Check the setting on the watch.")
         }

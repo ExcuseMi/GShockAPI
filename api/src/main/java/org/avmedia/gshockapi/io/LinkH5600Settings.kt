@@ -85,23 +85,29 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
      * for this watch, else the last location given. Nothing when none gives a place (the app's switch is off). Never
      * throws: a bad or missing location must not stop the time. Not checked on a watch yet.
      */
-    fun writeLocationInTimeSync() {
+    suspend fun writeLocationInTimeSync() {
         if (!isSupported()) return
         val provider = homeLocationProvider ?: AlmanacLocation.provider?.let { p -> { p(link.watchInfo.name) } }
         val loc = if (provider != null) runCatching { provider() }.getOrNull()?.takeIf { isValid(it.first, it.second) } ?: return
             else homeLocation ?: return
-        runCatching { setHomeLocation(loc.first, loc.second) }
-            .onSuccess { org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("0x24 almanac location written in the time sync (not checked on a watch yet)") }
-            .onFailure { Timber.e(it, "0x24 location write failed") }
+        try {
+            val result = setHomeLocation(loc.first, loc.second)
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                "0x24 almanac location written in the time sync (not checked on a watch yet): ${LinkRawSettings.writeWords(result)}",
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.e(e, "0x24 location write failed")
+        }
     }
 
-    fun setHomeLocation(latitude: Double, longitude: Double) {
+    /** Writes the place (0x24) with its write result: confirmed, refused by the watch, or no write result. */
+    suspend fun setHomeLocation(latitude: Double, longitude: Double): org.avmedia.gshockapi.casio.WriteResult {
         checkSupported()
         require(isValid(latitude, longitude)) { "Bad coordinates" }
         homeLocation = latitude to longitude
-        val buf = java.nio.ByteBuffer.allocate(20).order(java.nio.ByteOrder.BIG_ENDIAN)
-        buf.put(0x24.toByte()).put(0x00).put(0x01).putDouble(latitude).putDouble(longitude).put(0x04)
-        link.rawSettings.write(buf.array().map { it.toInt() and 0xFF }.toIntArray())
+        return link.rawSettings.writeChecked(homeLocationFrame(latitude, longitude))
     }
 
     // ---- Sound mode (0x42) ----
@@ -181,6 +187,13 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
     }
 
     internal companion object {
+        /** The almanac place frame (0x24): latitude and longitude as big-endian doubles. */
+        fun homeLocationFrame(latitude: Double, longitude: Double): ByteArray {
+            val buf = java.nio.ByteBuffer.allocate(20).order(java.nio.ByteOrder.BIG_ENDIAN)
+            buf.put(0x24.toByte()).put(0x00).put(0x01).putDouble(latitude).putDouble(longitude).put(0x04)
+            return buf.array()
+        }
+
         /** CASIO_SETTING_FOR_BASIC: time format, light, tone, vibration, chime, do not disturb, power saving. */
         const val BASIC_SETTINGS_CODE = 0x13
         const val SOUND_MODE_CODE = 0x42

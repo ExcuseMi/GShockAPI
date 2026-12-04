@@ -29,13 +29,15 @@ import timber.log.Timber
 object Connection {
     /** The link's way to the radio: the current manager's writes and subscriptions, a failure when there is none. */
     private val ManagerGatt = object : LinkGatt {
-        override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean {
+        override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = writeResult(channel, frame).ok
+
+        override suspend fun writeResult(channel: WatchChannel, frame: ByteArray): org.avmedia.gshockapi.casio.WriteResult {
             val manager = bleManager
             if (manager == null) {
                 ProgressEvents.onNext("ApiError", "Connection manager is not initialized")
-                return false
+                return org.avmedia.gshockapi.casio.WriteResult(false)
             }
-            return manager.writeChecked(channel.handle, frame)
+            return manager.writeResult(channel.handle, frame)
         }
 
         override fun notifiable(): List<UUID> = bleManager?.notifiable().orEmpty()
@@ -146,7 +148,10 @@ object Connection {
 
     /** The gatt of a later watch's link: its own manager's writes and subscriptions. */
     private fun gattOf(manager: () -> IGShockManager?): LinkGatt = object : LinkGatt {
-        override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = manager()?.writeChecked(channel.handle, frame) ?: false
+        override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = writeResult(channel, frame).ok
+
+        override suspend fun writeResult(channel: WatchChannel, frame: ByteArray): org.avmedia.gshockapi.casio.WriteResult =
+            manager()?.writeResult(channel.handle, frame) ?: org.avmedia.gshockapi.casio.WriteResult(false)
 
         override fun notifiable(): List<UUID> = manager()?.notifiable().orEmpty()
 

@@ -74,19 +74,23 @@ class WatchLink internal constructor(
     /** The frame sequencer of this link: one frame at a time, a read done when its answer came. Reached only through [jobs]. */
     @Volatile var frames: WatchQueue = WatchQueue(
         scope,
-        transport = WatchTransport { channel, frame ->
-            // Each read of 0x28: its answer is told apart from a 0x28 the watch sends by itself.
-            if (channel == WatchChannel.READ_REQUEST && frame.size == 1 && frame[0] == org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) conditions.asked()
-            // A command frame changes its own code (the time, the setup's 39/3A/3B, a setting): only that code's kept
-            // answer is old. A write on another channel (transfers, texts) may change anything: no answer is given again.
-            if (channel == WatchChannel.ALL_FEATURES && frame.isNotEmpty()) {
-                rawSettings.forgetWritten(frame[0].toInt() and 0xFF)
-                fast.onWrite()
-            } else if (channel != WatchChannel.READ_REQUEST && channel != WatchChannel.NOTIFICATION) {
-                rawSettings.forgetAnswers()
-                fast.onWrite()
+        transport = object : WatchTransport {
+            override suspend fun write(channel: WatchChannel, frame: ByteArray): Boolean = writeResult(channel, frame).ok
+
+            override suspend fun writeResult(channel: WatchChannel, frame: ByteArray): org.avmedia.gshockapi.casio.WriteResult {
+                // Each read of 0x28: its answer is told apart from a 0x28 the watch sends by itself.
+                if (channel == WatchChannel.READ_REQUEST && frame.size == 1 && frame[0] == org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) conditions.asked()
+                // A command frame changes its own code (the time, the setup's 39/3A/3B, a setting): only that code's kept
+                // answer is old. A write on another channel (transfers, texts) may change anything: no answer is given again.
+                if (channel == WatchChannel.ALL_FEATURES && frame.isNotEmpty()) {
+                    rawSettings.forgetWritten(frame[0].toInt() and 0xFF)
+                    fast.onWrite()
+                } else if (channel != WatchChannel.READ_REQUEST && channel != WatchChannel.NOTIFICATION) {
+                    rawSettings.forgetAnswers()
+                    fast.onWrite()
+                }
+                return this@WatchLink.gatt.writeResult(channel, frame)
             }
-            this.gatt.write(channel, frame)
         },
         // The answer lengths of this link's own model.
         layouts = { watchInfo.info.protocol === H5600Protocol },
