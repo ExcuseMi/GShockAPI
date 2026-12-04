@@ -98,8 +98,8 @@ class WorldCityWriteTest {
     }
 
     @Test fun theH5600WritesItsOneWorldCityThroughItsDriver() = runTest {
-        // The GBX-H5600's own 1D 00 answer (owner's watch, 2026-12-04): home and world clock automatic, the home city
-        // the phone's (76D6), the world city UTC (0000). Its 1E and 1F answers are not in the logs (personal): as UTC.
+        // A GBX-H5600's 1D 00 answer: home and world clock automatic, the home city
+        // the phone's (76D6), the world city UTC (0000). Its 1E and 1F answers here: as UTC.
         val gbx = TimeWatch("CASIO GBX-H5600", mutableMapOf(
             "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
             "1E 01" to bytes("1E 01 00 00 00 00 00"),
