@@ -24,7 +24,7 @@ class H5600WatchModesTest {
     private val gbx = listOf(0x01, 0x09, 0x13, 0x02, 0x0A, 0x08, 0x0E, 0x0F, 0x10, 0x11, 0x07, 0x03, 0x05, 0x06)
 
     /** Profile: male, left wrist, metric. */
-    private val profile = hex("45 00 8A FE FF FE 79 E6 FC DB 00")
+    private val profile = hex("45 00 7F FE 7F FF 6F E6 FE FE 00")
 
     /** Basic settings: hourly signal on (0x20), wear detection bit clear, night 22:00 to 09:30. */
     private val basic = hex("13 05 00 00 00 00 00 00 00 00 00 00 20 16 00 09 1E")
@@ -71,11 +71,11 @@ class H5600WatchModesTest {
         val s = driver.frameSetting(Keys.WRIST_SIDE.id)!!
         assertEquals("left", s.decode(profile))
         val right = s.encode(profile, "right")!!
-        assertEquals("45 02 8A FE FF FE 79 E6 FC DB 00", hex(right))
+        assertEquals("45 02 7F FE 7F FF 6F E6 FE FE 00", hex(right))
         assertEquals("right", s.decode(right))
         assertEquals(hex(profile), hex(s.encode(right, "left")))
         // Sex stays: a female profile keeps bit 0.
-        assertEquals("45 03 8A FE FF FE 79 E6 FC DB 00", hex(s.encode(hex("45 01 8A FE FF FE 79 E6 FC DB 00"), "right")))
+        assertEquals("45 03 7F FE 7F FF 6F E6 FE FE 00", hex(s.encode(hex("45 01 7F FE 7F FF 6F E6 FE FE 00"), "right")))
         assertEquals(setOf(1), s.touched)
         assertNull(s.encode(profile, "middle"))
         assertNull(s.decode(hex("45 00 8A")))
