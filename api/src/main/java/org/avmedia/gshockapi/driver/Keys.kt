@@ -202,6 +202,23 @@ object Keys {
     @Suppress("UNCHECKED_CAST")
     val WATCH_MODES: Key<List<Int>> = Key("watch.modes", List::class.java as Class<List<Int>>)
 
+    /**
+     * The screens of a workout per activity (H5600 family, 0x58 + activity,
+     * [org.avmedia.gshockapi.io.ActivityScreenListCodec]): which ones the watch shows during it, in order. Read and
+     * written per activity with the activity byte, so not through get and set: the key says the watch has it. Not
+     * checked on a watch yet.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WORKOUT_SCREENS: Key<List<Int>> = Key("workout.screens", List::class.java as Class<List<Int>>)
+
+    /**
+     * The items of measurement screens 1 to 3 per activity (H5600 family, 0x4E + activity,
+     * [org.avmedia.gshockapi.io.ActivityFaceCodec]). Read and written per activity, as [WORKOUT_SCREENS]. Not checked on
+     * a watch yet.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WORKOUT_SCREEN_ITEMS: Key<List<Int>> = Key("workout.screen_items", List::class.java as Class<List<Int>>)
+
     /** The wrist the watch is worn on: left or right (H5600 family, 0x45 byte 1 bit 0x02). Not checked on a watch yet. */
     val WRIST_SIDE = Key.of<String>("profile.wrist_side")
 

@@ -31,7 +31,7 @@
     }
   },
   "capabilities": [
-    "watch.modes", "profile.wrist_side", "sensors.wear_detection",
+    "watch.modes", "profile.wrist_side", "sensors.wear_detection", "workout.screens", "workout.screen_items",
     "light.auto_light", "light.duration", "time.format", "time.weekday_language", "units.length", "steps.reminder", "sound.hourly_signal", "steps.goal", "sleep.night_start",
     "sleep.night_end", "sleep.bedtime", "sleep.wake_up", "hr.measurement", "hr.max", "hr.resting",
     "fitness.vo2max", "hr.max_by_you", "hr.resting_by_you", "fitness.vo2max_by_you", "fitness.training_background", "profile.height_cm", "profile.weight_kg", "profile.birth_date", "profile.sex",
@@ -44,6 +44,8 @@
   ],
   "code_only": {
     "watch.modes": "0x52: 19 slots of function codes in the watch's order, used ones first, then 00; written whole (WatchModesCodec), Time and date (01) first. Which functions a model has is not in the frame. Not checked on a watch yet.",
+    "workout.screens": "0x58 + activity: nine slots of screen codes in the watch's order, used ones first, then 00; slot 0 fixed (01, 0B for the interval timer), at most 7 used (ActivityScreenListCodec). Read and written with the activity byte. The answer was never read on a watch; not checked on a watch yet.",
+    "workout.screen_items": "0x4E + activity: the items of measurement screens 1 to 3, three areas each (main, sub 1, sub 2), 11 bytes (ActivityFaceCodec); sub 2 is 00 on the two-area watches and sent back as read. Not written for the interval timer. Not checked on a watch yet.",
     "time.sync": "Time, DST and world cities in a fixed order with the home location (0x24) in the middle; stamped when its turn comes.",
     "time.home_time": "The home city, read with today's per-link time code.",
     "time.world_cities": "One world city per key (time.world_cities.0, .1), read with today's per-link time code.",
