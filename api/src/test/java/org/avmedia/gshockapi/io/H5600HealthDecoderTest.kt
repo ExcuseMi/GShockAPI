@@ -235,6 +235,18 @@ class H5600HealthDecoderTest {
         assertEquals("LifeLog sections: 65 72; 0x28 b7=00 b8=01 b9=--", H5600HealthDecoder.sectionsLine(listOf(0x72, 0x65).sorted(), byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)))
     }
 
+    /** Every attempt names what the watch announced, in its order: a stall before 0x53 or 0x5A shows as their absence. */
+    @Test
+    fun announcedLineNamesEachSectionItsLengthAndTheOpenOne() {
+        val announced = linkedMapOf(0x00 to 20, 0x50 to 1200, 0x51 to 88, 0x53 to 400)
+        assertEquals(
+            "LifeLog announced: 00/20 50/1200 51/88 53/400; not confirmed: 53; stalled",
+            H5600HealthDecoder.announcedLine(announced, setOf(0x00, 0x50, 0x51), "stalled"),
+        )
+        assertEquals("LifeLog announced: 00/20 5A/64; done", H5600HealthDecoder.announcedLine(linkedMapOf(0x00 to 20, 0x5A to 64), setOf(0x00, 0x5A), "done"))
+        assertEquals("LifeLog announced: none; not ready", H5600HealthDecoder.announcedLine(emptyMap(), emptySet(), "not ready"))
+    }
+
     /** The header's steps are a u32 at 14: a day above 65535 steps keeps its count. */
     @Test
     fun headerStepsAboveSixtyFiveThousandAreReadAsU32() {

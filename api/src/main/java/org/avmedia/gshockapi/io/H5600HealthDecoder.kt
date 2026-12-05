@@ -341,6 +341,23 @@ object H5600HealthDecoder {
         return "LifeLog sections: $sections; 0x28 ${WatchCondition.bytesLine(watchCondition)}$nightPart"
     }
 
+    /**
+     * The one line of the sections the watch announced in a LifeLog attempt, in the order it announced them, each with
+     * its length, those it did not confirm and how the attempt ended, as in
+     * "LifeLog announced: 50/1200 51/88 53/400; not confirmed: 53; stalled". A stall before a section shows as its
+     * absence. Pure.
+     */
+    fun announcedLine(
+        announced: Map<Int, Int>,
+        confirmed: Set<Int>,
+        outcome: String,
+    ): String {
+        val list = announced.entries.joinToString(" ") { (tag, length) -> "%02X/%d".format(tag, length) }.ifEmpty { "none" }
+        val open = announced.keys.filter { it !in confirmed }
+        val openPart = if (open.isEmpty()) "" else "; not confirmed: " + open.joinToString(" ") { "%02X".format(it) }
+        return "LifeLog announced: $list$openPart; $outcome"
+    }
+
     internal fun locateFrames(
         stream: ByteArray,
         announcedLengths: Map<Int, Int>,

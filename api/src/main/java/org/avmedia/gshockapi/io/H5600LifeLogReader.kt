@@ -539,6 +539,10 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 phases.line(System.currentTimeMillis(), outcome, linkBefore, link.gatt.connectionIntervalMs(), latencyBefore = latencyBefore, latencyAfter = link.gatt.connectionLatency())
             }
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(line)
+            // Every attempt, also one that stalled or was not ready: which sections the watch announced before it ended.
+            val announcedLine = synchronized(lock) { H5600HealthDecoder.announcedLine(transfer.announcements.toMap(), transfer.confirmed.toSet(), outcome) }
+            Timber.i("H5600: %s", announcedLine)
+            org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, announcedLine)
             link.connection.setup.onTransferEnded()
             transfer.setupReplies.close()
             transfer.outbox.close()
