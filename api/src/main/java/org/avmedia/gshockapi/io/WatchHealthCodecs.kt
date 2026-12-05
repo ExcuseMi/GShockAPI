@@ -274,7 +274,8 @@ object StepGoalCodec {
 }
 
 /**
- * Profile (0x45), value indices 1 to 8 bit-inverted on the wire (see [flip]): index 0 flags (bit 0 sex field, bit 2 imperial length, bit 3 weight not kg, bit 4 energy not kcal),
+ * Profile (0x45), value indices 1 to 8 bit-inverted on the wire (see [flip]): index 0 flags (bit 0 sex field, bit 1 wrist,
+ * bit 2 imperial length: height in inches and weight in pounds, bit 3 weight shown not in kg, bit 4 energy shown in kJ),
  * index 1, 2 height and 3, 4 weight (BCD, lowest pair first), 5, 6 birth year (BCD, full year), 7 month, 8 day.
  * The pair order is still checked against a plausible height (low pair first is tried first). When nothing is
  * plausible the profile is "not recognised" and never written. Height, weight and the birth date are writable;
@@ -291,12 +292,14 @@ object ProfileCodec {
     /** The range a height may be written in: inches with the imperial flag, else centimetres. */
     fun heightRange(imperial: Boolean): IntRange = if (imperial) 39..98 else 100..250
 
-    /** The range a weight may be written in: pounds with the flag, else kilograms. */
-    fun weightRange(notKg: Boolean): IntRange = if (notKg) 44..661 else 20..300
+    /** The range a weight may be written in: pounds with the imperial flag (bit 2), else kilograms. */
+    fun weightRange(imperial: Boolean): IntRange = if (imperial) 44..661 else 20..300
 
     /**
-     * [height] and [weight] are the numbers in the frame: inches and pounds with the imperial flags, else cm and kg
-     * (the scale is likely, not confirmed). [female] is bit 0 of the flag byte: 0 male, 1 female.
+     * [height] and [weight] are the numbers in the frame: inches and pounds with the imperial length flag (bit 2), else
+     * cm and kg (the vendor app writes both numbers in imperial units with that bit for this family; not checked on a
+     * watch). [weightNotKg] (bit 3) and [energyNotKcal] (bit 4) are only the units the watch shows: they do not change
+     * the numbers. [female] is bit 0 of the flag byte: 0 male, 1 female.
      */
     data class Profile(
         val height: Int,
@@ -311,7 +314,7 @@ object ProfileCodec {
         val energyNotKcal: Boolean = false,
     ) {
         val heightCm: Int get() = if (imperialLength) Math.round(height * 2.54).toInt() else height
-        val weightKg: Int get() = if (weightNotKg) Math.round(weight / 2.2046226).toInt() else weight
+        val weightKg: Int get() = if (imperialLength) Math.round(weight / 2.2046226).toInt() else weight
     }
 
     /**
@@ -359,7 +362,7 @@ object ProfileCodec {
     ): ByteArray? {
         val plain = flip(frame)
         val current = parseDecoded(plain) ?: return null
-        if (height !in heightRange(current.imperialLength) || weight !in weightRange(current.weightNotKg)) return null
+        if (height !in heightRange(current.imperialLength) || weight !in weightRange(current.imperialLength)) return null
         val changes = pair(HEIGHT_INDEX, height, current.lowByteFirst) + pair(WEIGHT_INDEX, weight, current.lowByteFirst)
         return flip(Frame.withBytes(plain, changes))
     }

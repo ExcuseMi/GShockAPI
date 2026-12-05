@@ -367,6 +367,14 @@ class WatchSettingCodecsTest {
     }
 
     @Test
+    fun theWeightNumberFollowsTheLengthFlagNotTheWeightUnit() {
+        // Pounds shown (bit 3) with metric numbers: 70 is kg. Imperial length (bit 2) with kg shown: 154 is pounds.
+        assertEquals(70, ProfileCodec.parse(profile(0b0000_1000, 0x70, 0x01, 0x70, 0x00, 0x90, 0x19, 0x01, 0x01))!!.weightKg)
+        assertEquals(70, ProfileCodec.parse(profile(0b0000_0100, 0x67, 0x00, 0x54, 0x01, 0x90, 0x19, 0x01, 0x01))!!.weightKg)
+        assertNull(ProfileCodec.withHeightAndWeight(profile(0b0000_1000, 0x70, 0x01, 0x70, 0x00, 0x90, 0x19, 0x01, 0x01), 170, 400))
+    }
+
+    @Test
     fun aWriteInInchesAndPoundsKeepsTheFlagByteAndOnlyChangesItsBytes() {
         val before = profile(0b0000_1100, 0x67, 0x00, 0x54, 0x01, 0x90, 0x19, 0x01, 0x01)
         val after = ProfileCodec.withHeightAndWeight(before, 66, 150)!!

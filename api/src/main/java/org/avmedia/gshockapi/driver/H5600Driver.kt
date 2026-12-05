@@ -99,7 +99,7 @@ class H5600Driver(file: DataFile) : DataDriver(file) {
             CodeSetting(Keys.WEIGHT_KG.id, ProfileCodec.CODE, ProfileCodec.BYTES, { f -> ProfileCodec.parse(f)?.weightKg }) { f, v ->
                 val p = ProfileCodec.parse(f) ?: return@CodeSetting null
                 val kg = v as Int
-                ProfileCodec.withHeightAndWeight(f, p.height, if (p.weightNotKg) pounds(kg) else kg)
+                ProfileCodec.withHeightAndWeight(f, p.height, if (p.imperialLength) pounds(kg) else kg)
             },
             CodeSetting(
                 Keys.BIRTH_DATE.id, ProfileCodec.CODE, ProfileCodec.BIRTH_BYTES,

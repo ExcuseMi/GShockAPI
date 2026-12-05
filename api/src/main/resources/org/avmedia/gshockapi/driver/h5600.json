@@ -31,7 +31,7 @@
     }
   },
   "capabilities": [
-    "watch.modes", "profile.wrist_side", "sensors.wear_detection", "workout.screens", "workout.screen_items",
+    "watch.modes", "profile.wrist_side", "profile.weight_unit", "profile.energy_unit", "sensors.wear_detection", "workout.screens", "workout.screen_items",
     "light.auto_light", "light.duration", "time.format", "time.weekday_language", "units.length", "steps.reminder", "sound.hourly_signal", "steps.goal", "sleep.night_start",
     "sleep.night_end", "sleep.bedtime", "sleep.wake_up", "hr.measurement", "hr.max", "hr.resting",
     "fitness.vo2max", "hr.max_by_you", "hr.resting_by_you", "fitness.vo2max_by_you", "fitness.training_background", "profile.height_cm", "profile.weight_kg", "profile.birth_date", "profile.sex",
@@ -60,7 +60,7 @@
     "battery.level": "0x28 index 0 step 0..6, shown as step * 100 / 6.",
     "battery.condition": "The 0x28 answer as it came: battery step, temperature, the workout and pending flags.",
     "connection.setup": "0x39 time manager read and written back after connecting; 0x49 and 0x47 answered at any time.",
-    "profile.height_cm": "0x45: bytes 2 to 9 are bit-inverted, height and weight are BCD pairs whose order is told from a plausible height, and the watch may count in inches and pounds (flag bits); the driver speaks cm and kg.",
+    "profile.height_cm": "0x45: bytes 2 to 9 are bit-inverted, height and weight are BCD pairs whose order is told from a plausible height, and the watch may count in inches and pounds (the imperial length bit 0x04 of byte 1, as the vendor app writes this family's profile); the driver speaks cm and kg.",
     "profile.weight_kg": "As profile.height_cm.",
     "profile.birth_date": "0x45 bytes 6 to 9, BCD under the inversion; a real calendar date from 1900 to 2100, as YYYY-MM-DD.",
     "profile.sex": "0x45 byte 1 bit 0 (0 male, 1 female), written only while the whole profile is readable.",
@@ -86,6 +86,10 @@
       "note": "Wear detection: the back of the watch senses when it is worn. Bit 6 of the byte that holds the length unit, the step reminder and the hourly signal. The GBX-H5600 has only read it as 0 so far. Not checked on a watch yet." },
     { "key": "profile.wrist_side", "type": "choice", "code": "0x45", "byte": 1, "mask": "0x02", "min_length": 10, "values": {"left": 0, "right": 1}, "verified": false,
       "note": "The wrist the watch is worn on: bit 1 of the profile's flag byte (not inverted), beside sex (bit 0). Not checked on a watch yet." },
+    { "key": "profile.weight_unit", "type": "choice", "code": "0x45", "byte": 1, "mask": "0x08", "min_length": 10, "values": {"kg": 0, "lb": 1}, "verified": false,
+      "note": "The weight unit the watch shows: bit 3 of the profile's flag byte (not inverted), set for pounds (the vendor app also sets it for stones). The weight number does not change with it: it is in pounds only with the imperial length bit (0x04). Not checked on a watch yet." },
+    { "key": "profile.energy_unit", "type": "choice", "code": "0x45", "byte": 1, "mask": "0x10", "min_length": 10, "values": {"kcal": 0, "kj": 1}, "verified": false,
+      "note": "The energy unit the watch shows: bit 4 of the profile's flag byte (not inverted), set for kilojoules. Not checked on a watch yet." },
     { "key": "sleep.night_start", "type": "time", "code": "0x13", "byte": 13, "min_length": 17, "valid_with": ["sleep.night_end"],
       "note": "The window the watch reads sleep in. Written alone; the end stays as it is, and must be readable." },
     { "key": "sleep.night_end", "type": "time", "code": "0x13", "byte": 15, "min_length": 17, "valid_with": ["sleep.night_start"] },

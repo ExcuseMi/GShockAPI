@@ -222,6 +222,15 @@ object Keys {
     /** The wrist the watch is worn on: left or right (H5600 family, 0x45 byte 1 bit 0x02). Not checked on a watch yet. */
     val WRIST_SIDE = Key.of<String>("profile.wrist_side")
 
+    /**
+     * The weight unit the watch shows: kg or lb (H5600 family, 0x45 byte 1 bit 0x08; the vendor app sets it for pounds
+     * and for stones). The weight number stays as it is. Not checked on a watch yet.
+     */
+    val WEIGHT_UNIT = Key.of<String>("profile.weight_unit")
+
+    /** The energy unit the watch shows: kcal or kj (H5600 family, 0x45 byte 1 bit 0x10). Not checked on a watch yet. */
+    val ENERGY_UNIT = Key.of<String>("profile.energy_unit")
+
     /** The back of the watch senses when it is worn (H5600 family, 0x13 byte 12 bit 0x40). Not checked on a watch yet. */
     val WEAR_DETECTION = Key.of<Boolean>("sensors.wear_detection")
 
