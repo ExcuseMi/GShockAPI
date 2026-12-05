@@ -100,7 +100,7 @@ class LifeLogWorkoutsFirstTest {
 
     @After fun restore() {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
-        H5600HealthIO.readyWaitMs = 60_000L
+        H5600HealthIO.readyWaitMs = 35_000L
         H5600HealthIO.workoutsFirst = savedRun
         WatchLink.queue = savedQueue
         singleSetup.reset()

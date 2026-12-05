@@ -153,6 +153,7 @@ class LifeLogStallTest {
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog attempt ended: no frame from the watch for 0 s (1 blocks confirmed before)") })
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read stopped early: steps 1234 from 1 confirmed blocks, the rest stays on the watch") })
         assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("stopped answering"))
+        assertTrue("the read says it stopped early", data.stoppedEarly)
         assertEquals("what was confirmed is not asked for again", 1, watch.starts.get())
         assertTrue("the read took $seconds s", seconds < 10.0)
     }

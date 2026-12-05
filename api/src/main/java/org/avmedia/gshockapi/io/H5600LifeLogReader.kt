@@ -77,8 +77,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         fun channelOf(hex: String): H5600Channel = H5600LifeLogSync.channelOf(h5600Bytes(hex))
     }
 
-    /** How long an attempt waits for the watch to report ready after START (observed: 6 to 50 s). */
-    @Volatile internal var readyWaitMs = 60_000L
+    /**
+     * How long an attempt waits for the watch to report ready after START (reads that worked: 6 to 30 s). A watch not
+     * ready by then was not ready again within the same read, so the read ends.
+     */
+    @Volatile internal var readyWaitMs = 35_000L
 
     /**
      * Once the watch is ready: no frame from it for this long ends the attempt (before, a stream that stopped held the
@@ -254,15 +257,28 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     fun isAwaitingSetupReply(): Boolean = setupWaiting
 
-    private class AttemptOutcome(val data: StepCounterData, val restart: Boolean, val lost: Boolean = false, val damaged: String? = null)
+    /**
+     * [restart]: the attempt failed without data. [stop]: why no further attempt follows it in this read (after a not
+     * ready watch or a damaged block the next attempt did not work either); null: one may follow.
+     */
+    private class AttemptOutcome(
+        val data: StepCounterData,
+        val restart: Boolean,
+        val lost: Boolean = false,
+        val damaged: String? = null,
+        val stop: String? = null,
+    ) {
+        val retry: Boolean get() = restart && stop == null
+    }
 
     /** Set when the link drops while a request runs: no further attempt starts on the next link. */
     @Volatile
     private var linkLostDuringRequest = false
 
     /**
-     * Runs the LifeLog transfer. If the watch stops answering an attempt, that attempt is restarted from
-     * the setup, up to [MAX_TRANSFER_ATTEMPTS] times, and [status] says so.
+     * Runs the LifeLog transfer. If the watch stops sending before it confirmed a block, that attempt is restarted from
+     * the setup, up to [MAX_TRANSFER_ATTEMPTS] times, and [status] says so. A watch that is not ready or a damaged
+     * block ends the read: it is read again at the next connection.
      */
     suspend fun request(peek: Boolean = true): StepCounterData {
         if (!stepCounterSupported()) {
@@ -337,11 +353,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         return false
     }
 
-    /** Up to [MAX_TRANSFER_ATTEMPTS] attempts; a dropped link ends them at once. */
+    /** Up to [MAX_TRANSFER_ATTEMPTS] attempts; a dropped link, a watch not ready or a damaged block ends them at once. */
     private suspend fun runAttempts(peek: Boolean, job: JobScope): StepCounterData {
         lastReadDone = false
-        // Set while every attempt so far ended at a damaged block before any block was confirmed.
-        var damagedEveryTry: String? = null
         for (attempt in 1..MAX_TRANSFER_ATTEMPTS) {
             _status.value =
                 if (attempt == 1) {
@@ -364,14 +378,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             }
             if (!outcome.restart) return outcome.data
             val why = outcome.damaged ?: "the watch did not answer"
-            damagedEveryTry = outcome.damaged?.takeIf { attempt == 1 || damagedEveryTry != null }
             Timber.w("H5600: %s; attempt $attempt of $MAX_TRANSFER_ATTEMPTS failed", why)
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog attempt $attempt of $MAX_TRANSFER_ATTEMPTS failed: $why")
-        }
-        damagedEveryTry?.let { reason ->
-            lastError = "The LifeLog read failed: $reason on each of $MAX_TRANSFER_ATTEMPTS tries. Nothing of it was kept."
-            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read failed: $reason on each of $MAX_TRANSFER_ATTEMPTS tries")
-            return StepCounterData.unavailable()
+            outcome.stop?.let { stop ->
+                lastError =
+                    if (outcome.damaged != null) "The LifeLog read failed: ${outcome.damaged}. Nothing of it was kept; it is read again at the next connection."
+                    else "The watch was not ready to send its LifeLog data. It is read again at the next connection."
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read ended: $stop, no further attempt in this read")
+                return StepCounterData.unavailable()
+            }
         }
         lastError =
             "LifeLog data could not be read after $MAX_TRANSFER_ATTEMPTS tries. Open the Health screen to try again."
@@ -457,13 +472,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val failed =
                 when {
                     transfer.refusedReason != null -> refused(transfer.refusedReason!!)
-                    transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true)
+                    transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true, stop = "the watch was not ready in ${readyWaitMs / 1000} s")
                     // Timed out: like a stall, only the confirmed blocks are kept; the rest stays on the watch.
                     transfer.damagedBlock != null || transfer.stalled || transfer.timedOut -> afterStall(transfer, stepGoal)
                     else -> null
                 }
             if (outcome != "done") {
-                val retryFollows = failed?.restart == true && !last
+                val retryFollows = failed?.retry == true && !last
                 when (H5600LifeLogSync.failedAttemptEnd(transfer.sync.ending, retryFollows)) {
                     FailedAttemptEnd.NOTHING ->
                         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
@@ -626,7 +641,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     /**
      * The end of an attempt the watch stopped answering, or that ended at a damaged block ([Transfer.damagedBlock]). The
      * blocks it had confirmed are decoded and kept (it does not send them again); the open block was not confirmed, so it
-     * is still on the watch for the next read. Nothing confirmed yet: the attempt is tried again.
+     * is still on the watch for the next read. Nothing confirmed yet: the attempt is tried again after a stall, not after a
+     * damaged block (its next attempt did not work either).
      */
     private fun afterStall(transfer: Transfer, stepGoal: Int?): AttemptOutcome {
         val (notifications, announced, blocks) = synchronized(lock) {
@@ -646,14 +662,14 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         )
         if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
         val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
-        if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged)
+        if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged, stop = damaged?.let { "a damaged block before any was confirmed" })
         WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept)
         logSections(kept, announced, transfer.watchCondition, " (stopped early, $blocks confirmed blocks)")
         lastError =
             if (damaged != null) "A LifeLog block arrived damaged ($damaged). What came before it is kept; the rest is read at the next read."
             else "The watch stopped answering during the LifeLog read. What it had sent is kept; the rest is read at the next read."
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped early: steps ${kept.currentDaySteps} from $blocks confirmed blocks, the rest stays on the watch")
-        return AttemptOutcome(kept, restart = false)
+        return AttemptOutcome(kept.copy(stoppedEarly = true), restart = false)
     }
 
     /** The watch refused the read in a poll answer: it ends now with that reason, without a further attempt. */
@@ -698,7 +714,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             if (!synchronized(lock) { transfer.sync.isPolling }) break
             notReady++
             if (System.currentTimeMillis() - started > readyWaitMs) {
-                Timber.w("H5600: watch not ready after ${readyWaitMs / 1000} s ($notReady polls); restarting the attempt")
+                Timber.w("H5600: watch not ready after ${readyWaitMs / 1000} s ($notReady polls); the read ends")
                 transfer.silent = true
                 finish(transfer)
                 break

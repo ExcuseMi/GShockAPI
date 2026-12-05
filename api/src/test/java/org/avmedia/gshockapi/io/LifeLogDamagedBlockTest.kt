@@ -157,14 +157,21 @@ class LifeLogDamagedBlockTest {
         assertEquals("the three slots of block 0x50", listOf(10, 20, 30), data.hourlyIntervals.map { it.steps })
     }
 
-    @Test fun aDamagedHeaderIsNotConfirmedAndItsResendGivesTheFullRead() = runBlocking {
+    /** A damaged header ends the read (its next attempt in the same read did not work on the watch); the next read gets it whole. */
+    @Test fun aDamagedHeaderIsNotConfirmedAndTheNextReadGetsItWhole() = runBlocking {
         val watch = ResendingWatch { index, send -> index == 0x00 && send == 1 }
         WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
-        val data = withTimeout(60_000) { H5600HealthIO.request(peek = true) }
+        val first = withTimeout(60_000) { H5600HealthIO.request(peek = true) }
         val lines = TestLog.recentEvents()
-        assertFull(data, lines)
+        assertNull(first.h5600)
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog block 0x00 not confirmed: LifeLog chunk 1 checksum mismatch") })
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog attempt 1 of 3 failed: LifeLog chunk 1 checksum mismatch") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read ended: a damaged block before any was confirmed, no further attempt in this read") })
+        assertEquals(lines.toString(), 1, lines.count { it.contains("LifeLog read starts") })
+        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch"))
+
+        val second = withTimeout(60_000) { H5600HealthIO.request(peek = true) }
+        assertFull(second, TestLog.recentEvents())
         assertNull(H5600HealthIO.lastError)
     }
 
@@ -183,14 +190,13 @@ class LifeLogDamagedBlockTest {
         assertFull(second, TestLog.recentEvents())
     }
 
-    @Test fun aBlockDamagedOnEveryTryFailsTheReadWithTheReason() = runBlocking {
+    @Test fun aDamagedBlockFailsTheReadWithTheReasonAfterOneTry() = runBlocking {
         val watch = ResendingWatch { index, _ -> index == 0x00 }
         WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
         val data = withTimeout(60_000) { H5600HealthIO.request(peek = true) }
         val lines = TestLog.recentEvents()
         assertNull(data.h5600)
-        assertEquals(lines.toString(), 3, lines.count { it.endsWith("LifeLog block 0x00 not confirmed: LifeLog chunk 1 checksum mismatch") })
-        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read failed: LifeLog chunk 1 checksum mismatch on each of 3 tries") })
-        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch on each of 3 tries"))
+        assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog block 0x00 not confirmed: LifeLog chunk 1 checksum mismatch") })
+        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("LifeLog chunk 1 checksum mismatch. Nothing of it was kept"))
     }
 }

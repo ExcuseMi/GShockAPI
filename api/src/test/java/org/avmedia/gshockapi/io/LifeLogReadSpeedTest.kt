@@ -116,7 +116,7 @@ class LifeLogReadSpeedTest {
 
     @After fun restore() {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
-        H5600HealthIO.readyWaitMs = 60_000L
+        H5600HealthIO.readyWaitMs = 35_000L
         WatchLink.queue = savedQueue
         WatchLink.link.gatt = savedGatt
         singleSetup.reset()
@@ -206,7 +206,18 @@ class LifeLogReadSpeedTest {
         val started = System.currentTimeMillis()
         val data = H5600HealthIO.request(peek = true)
         assertEquals(null, data.h5600)
-        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("could not be read"))
+        assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("not ready"))
         assertTrue(System.currentTimeMillis() - started < 30_000)
+        // After a watch that was not ready the next attempt of the same read was not ready either: one attempt, one end line.
+        val lines = TestLog.recentEvents()
+        assertEquals(lines.toString(), 1, lines.count { it.contains("LifeLog read starts") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog attempt 1 of 3 failed: the watch did not answer") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read ended: the watch was not ready in 1 s, no further attempt in this read") })
+        assertTrue(lines.toString(), lines.none { it.contains("LifeLog read failed after") })
+    }
+
+    @Test fun theReadyWaitIs35Seconds() {
+        H5600HealthIO.readyWaitMs = 35_000L
+        assertEquals(35_000L, org.avmedia.gshockapi.casio.WatchLink.transfers.lifeLog.readyWaitMs)
     }
 }

@@ -35,9 +35,13 @@ private val WAITING = bytes("28 06 17 00 00 FA 00 01 04 00")
  * `h5600_lifelog_2026-10-28.txt`) after START: index announcements, the bulk frames, then END.
  */
 private class LifeLogWatch : WatchTransport {
-    /** The LifeLog attempts begun (one `0x28` read each); polls of attempts up to [silentAttempts] get no answer. */
+    /**
+     * The LifeLog attempts begun (one `0x28` read each); polls of attempts up to [silentAttempts] get no answer, attempts up
+     * to [stalledAttempts] get ready and then send nothing.
+     */
     @Volatile var attempts = 0
     @Volatile var silentAttempts = 0
+    @Volatile var stalledAttempts = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var sixSeen = 0
     private val announced = ArrayList<Pair<Int, Int>>()
@@ -74,7 +78,7 @@ private class LifeLogWatch : WatchTransport {
         when (channel) {
             WatchChannel.READ_REQUEST -> later { status(if (f[0] == 0x28) WAITING else ByteArray(20).also { it[0] = f[0].toByte(); it[1] = 0x40; it[2] = 0x1F }) }
             WatchChannel.DATA_REQUEST ->
-                if (f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF && sixSeen >= 2) later {
+                if (f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF && sixSeen >= 2 && attempts > stalledAttempts) later {
                     for ((index, length) in announced) H5600HealthIO.onDrsp(hex(0x00, 0x2E, index, length and 0xFF, (length shr 8) and 0xFF, (length shr 16) and 0xFF))
                     for (n in frames) H5600HealthIO.onConvoy(n)
                     H5600HealthIO.onDrsp(hex(0x04, 0x2E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF))
@@ -117,7 +121,7 @@ class HealthReadWorkoutsTest {
     @After fun restore() {
         forward.cancel()
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
-        H5600HealthIO.readyWaitMs = 60_000L
+        H5600HealthIO.readyWaitMs = 35_000L
         H5600WorkoutIO.sink = savedSink
         H5600WorkoutIO.link = savedLink
         H5600WorkoutIO.resetBackoff()
@@ -209,11 +213,13 @@ class HealthReadWorkoutsTest {
         assertTrue(TestLog.recentEvents().none { it.contains("next automatic try in") && it.contains("LifeLog") })
     }
 
-    /** A second LifeLog attempt of the same Health read must not start the workout read again. */
+    /** A second LifeLog attempt of the same Health read (after a stall) must not start the workout read again. */
     @Test fun oneHealthReadTriesTheWorkoutsOnceAlsoWhenTheLifeLogRestarts() = runBlocking {
         H5600WorkoutIO.sink = { true }
-        H5600HealthIO.readyWaitMs = 1_500L
-        lifeLog.silentAttempts = 1
+        lifeLog.stalledAttempts = 1
+        val reader = WatchLink.transfers.lifeLog
+        val savedStall = reader.stallMs
+        reader.stallMs = 500
         H5600WorkoutIO.link = object : WorkoutLink {
             override fun drsp(data: ByteArray) {}
 
@@ -230,6 +236,7 @@ class HealthReadWorkoutsTest {
             assertNotNull("the second attempt read the LifeLog: $lines", data.h5600)
             assertEquals("one workout read in one Health read: $lines", 1, lines.count { it.contains("Workout read starts") })
         } finally {
+            reader.stallMs = savedStall
             // Its restart line ("LifeLog attempt 1 of 3 failed") must not reach the tests that read the whole App log.
             TestLog.clear()
         }
