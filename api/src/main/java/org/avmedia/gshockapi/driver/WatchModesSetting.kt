@@ -4,7 +4,7 @@ import org.avmedia.gshockapi.io.WatchModesCodec
 
 /**
  * The watch mode list ([Keys.WATCH_MODES], 0x52) as a frame setting of the H5600 family: the value is the list of
- * function codes in the watch's order, written as one frame and read back. Not checked on a watch yet.
+ * function codes in the watch's order, written as one frame and read back. Checked on a GBX-H5600.
  */
 object WatchModesSetting : FrameSetting {
     override val key: String get() = Keys.WATCH_MODES.id

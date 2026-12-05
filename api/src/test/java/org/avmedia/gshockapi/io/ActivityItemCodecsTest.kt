@@ -347,6 +347,28 @@ class ActivityItemCodecsTest {
         assertNull(TrainingAlertCodec.parse(inner.copyOf(14)))
     }
 
+    @Test
+    fun theTimeIntervalsAreMinutesAndChangeOnlyTheirBytes() {
+        // As a GBX-H5600 wrote it for Running: once, interval 1 60 minutes, interval 2 30 minutes.
+        val frame = bytes(0x54, 1, 0x55, 1, 0x3C, 0, 0x1E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        val item = ActivityItemCodec.parse(frame, 1, 0x55)!!
+        val inner = ActivityItemCodec.inner(frame, item)
+        val s = TrainingAlertCodec.parse(inner)!!
+        assertEquals(1, s.timeRepeat)
+        assertEquals(60, s.time1)
+        assertEquals(30, s.time2)
+        val one = TrainingAlertCodec.withTimeInterval(inner, 1, 8 * 60 + 59)!!
+        assertEquals(TrainingAlertCodec.TIME1_BYTES, changed(inner, one))
+        assertEquals(539, TrainingAlertCodec.parse(one)!!.time1)
+        val two = TrainingAlertCodec.withTimeInterval(inner, 2, 300)!!
+        assertEquals(TrainingAlertCodec.TIME2_BYTES, changed(inner, two))
+        assertEquals(TrainingAlertCodec.timeIntervalBytes(2), changed(inner, two))
+        assertEquals("54 01 55 01 3C 00 2C 01", ActivityListCodec.hex(ActivityItemCodec.withInner(frame, item, two)!!).take(23))
+        assertNull(TrainingAlertCodec.withTimeInterval(inner, 1, 0))
+        assertNull(TrainingAlertCodec.withTimeInterval(inner, 1, 540))
+        assertNull(TrainingAlertCodec.withTimeInterval(inner, 3, 30))
+    }
+
     private suspend fun update(watch: Watch, activity: Int, cls: Int, touched: Set<Int>, change: (ByteArray) -> ByteArray?) =
         ActivityItemCodec.update(SafeSettingWrite({ null }, watch::write), watch::read, activity, cls, touched, change)
 

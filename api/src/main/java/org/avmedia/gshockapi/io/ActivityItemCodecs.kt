@@ -135,7 +135,7 @@ object ActivityListCodec {
  * S3b`, 11 bytes. Per screen three areas: main ([MAIN]), sub 1 ([SUB1]), sub 2 ([SUB2]); the item of screen s (0 to 2) and
  * area a is at frame byte 2 + 3 * s + a. Read request `4E <activity>`. Written whole as read with only the item bytes
  * changed ([BYTES]). The DW-H5600 and GBX-H5600 show two areas: sub 2 is always 00 there and is sent back as read.
- * Which items an activity takes is [ActivityModels.screenItems]. Not checked on a watch yet: that a write is kept.
+ * Which items an activity takes is [ActivityModels.screenItems]. Checked on a GBX-H5600: a write is kept.
  */
 object ActivityFaceCodec {
     const val CODE = 0x4E
@@ -212,7 +212,7 @@ object ActivityFaceCodec {
  * `58 <activity> w0 ... w8`, nine slots, the used ones first, then 00. Read request `58 <activity>`. Written whole as
  * read with only the slots changed ([BYTES]); bytes after the slots stay. Slot 0 is fixed: [FIRST] for the interval
  * timer, else measurement screen 1. The DW-H5600 and GBX-H5600 show at most [MAX_USED] screens (their manual), from
- * [ActivityModels.extraScreens]. Not checked on a watch yet: the answer was never read, so its length is from the layout.
+ * [ActivityModels.extraScreens]. Checked on a GBX-H5600.
  */
 object ActivityScreenListCodec {
     const val CODE = 0x58
@@ -477,7 +477,12 @@ object HeartRateFlagsCodec {
 /**
  * Training alerts of one activity (0x55): 0 time repeat, 1-2, 3-4 time 1 and 2 interval (u16), 5 distance repeat, 6-7 and
  * 8-9 distance 1 and 2 (u16), 10 calories repeat, 11 calories interval, 12 altitude repeat, 13 altitude interval. Repeat
- * is a count: 0 off, 1 to 10 times, 255 no limit. Units of the intervals are not confirmed: only the repeat values are written.
+ * is a count: 0 off, 1 to 10 times, 255 no limit.
+ *
+ * The time intervals are minutes, 1 to [TIME_MAX] (0 to 8 hours and 0 to 59 minutes, at least one minute), and the
+ * alerts take turns: the first after interval 1, the next interval 2 later, then interval 1 again, and so on. A
+ * GBX-H5600 read `01 3C 00 1E 00` (once, 60 and 30 minutes). The distance and calories intervals' units are not
+ * confirmed: only their repeat values are written.
  *
  * The distance alert is kept on Running and Walking only. The altitude alert is stored on Running and Walking, but the
  * DW-H5600 has no altimeter and its menu lists only calories, time and distance. The on/off of all alerts of an activity
@@ -516,12 +521,30 @@ object TrainingAlertCodec {
 
     fun withAltitudeRepeat(frame: ByteArray, value: Int): ByteArray? = withRepeat(frame, 12, value)
 
+    /** The longest time interval: 8 hours 59 minutes. */
+    const val TIME_MAX = 8 * 60 + 59
+
+    /** The time intervals the watch takes, in minutes. */
+    val TIME_RANGE: IntRange = 1..TIME_MAX
+
+    /** Time interval [n] (1 or 2) in minutes ([TIME_RANGE]); the other bytes stay. */
+    fun withTimeInterval(frame: ByteArray, n: Int, minutes: Int): ByteArray? {
+        if (parse(frame) == null || n !in 1..2 || minutes !in TIME_RANGE) return null
+        val at = if (n == 1) 1 else 3
+        return Frame.withBytes(frame, mapOf(at to (minutes and 0xFF), at + 1 to (minutes shr 8)))
+    }
+
+    /** The inner frame bytes of time interval [n] (1 or 2). */
+    fun timeIntervalBytes(n: Int): Set<Int> = if (n == 1) TIME1_BYTES else TIME2_BYTES
+
     private fun withRepeat(frame: ByteArray, index: Int, value: Int): ByteArray? {
         if (parse(frame) == null || !validRepeat(value)) return null
         return Frame.withBytes(frame, mapOf(index to value))
     }
 
     val TIME_BYTES: Set<Int> = setOf(1)
+    val TIME1_BYTES: Set<Int> = setOf(2, 3)
+    val TIME2_BYTES: Set<Int> = setOf(4, 5)
     val DISTANCE_BYTES: Set<Int> = setOf(6)
     val CALORIES_BYTES: Set<Int> = setOf(11)
     val ALTITUDE_BYTES: Set<Int> = setOf(13)
