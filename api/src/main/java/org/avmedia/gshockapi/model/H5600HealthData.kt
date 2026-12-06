@@ -110,8 +110,11 @@ data class HeartRateSamples(
 
 /**
  * Activity time for the day, as the watch classifies it, in seconds.
- * Running, walking, cycling, sitting and other add up to [activeSeconds] (verified against field logs).
- * [unnamedSeconds] is a seventh value of the same group whose meaning is not known; it is no activity category.
+ * Running, walking, cycling and other add up to [activeSeconds] (verified against field logs).
+ * [sittingSeconds] is the fourth value of the group; these watches always send 0 for it, and it is not part of
+ * active time.
+ * [stillSeconds] is the sixth value: time the watch spent still, about 60 seconds for each minute the per-minute
+ * records mark as still. It is no activity category.
  */
 @Keep
 data class ActivitySeconds(
@@ -120,16 +123,16 @@ data class ActivitySeconds(
     val cycleSeconds: Int,
     val sittingSeconds: Int,
     val otherSeconds: Int,
-    val unnamedSeconds: Int,
+    val stillSeconds: Int,
     val activeSeconds: Int,
 ) {
     @Deprecated("Renamed", ReplaceWith("sittingSeconds"))
     val zeroSeconds: Int get() = sittingSeconds
 
-    @Deprecated("Renamed: its meaning is not known", ReplaceWith("unnamedSeconds"))
-    val stillSeconds: Int get() = unnamedSeconds
+    @Deprecated("Renamed: it is time the watch spent still", ReplaceWith("stillSeconds"))
+    val unnamedSeconds: Int get() = stillSeconds
 
     /** True when the parts add up to the total, as they do on every verified read. */
     val partsMatchTotal: Boolean
-        get() = runSeconds + walkSeconds + cycleSeconds + sittingSeconds + otherSeconds == activeSeconds
+        get() = runSeconds + walkSeconds + cycleSeconds + otherSeconds == activeSeconds
 }

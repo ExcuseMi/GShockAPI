@@ -80,7 +80,7 @@ object H5600HealthDecoder {
     private const val TAG_CLOSED_DAYS = 0x63
 
     // Activity times in group 0x62 of the current-stats frame: each is hour, minute, second bytes, in the order
-    // running, walking, cycling (as the watch classifies them), sitting, other, an unnamed value, total active time.
+    // running, walking, cycling (as the watch classifies them), sitting (always 0), other, time still, total active time.
     private const val ACTIVITY_GROUP_OFFSET = 15
     private const val ACTIVITY_VALUES = 7
 
@@ -452,7 +452,7 @@ object H5600HealthDecoder {
     }
 
     /**
-     * The seven h:m:s values after the 0x62 tag at [groupAt]: running, walking, cycling, sitting, other, unnamed and
+     * The seven h:m:s values after the 0x62 tag at [groupAt]: running, walking, cycling, sitting, other, still and
      * total. Null when the body is too short, the tag is not there or a value is a "no data" mark.
      */
     private fun activityOf(
@@ -468,7 +468,7 @@ object H5600HealthDecoder {
             cycleSeconds = v[2],
             sittingSeconds = v[3],
             otherSeconds = v[4],
-            unnamedSeconds = v[5],
+            stillSeconds = v[5],
             activeSeconds = v[6],
         )
     }
