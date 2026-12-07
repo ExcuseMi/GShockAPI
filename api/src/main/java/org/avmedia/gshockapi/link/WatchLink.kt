@@ -370,7 +370,10 @@ class WatchLink internal constructor(
     }
 
     /** A notification of this link's watch: a read that waits may take it as its answer. */
-    fun onNotification(characteristic: UUID, bytes: ByteArray) = frames.onNotification(characteristic, bytes)
+    fun onNotification(characteristic: UUID, bytes: ByteArray) {
+        connection.setup.onFrame()
+        frames.onNotification(characteristic, bytes)
+    }
 
     internal fun close() {
         tracked = false

@@ -10,6 +10,9 @@ object InitCheck {
      */
     const val BUTTON_TIMEOUT_MS = org.avmedia.gshockapi.casio.CommandTable.REQUEST_TIMEOUT_MS
 
+    /** A watch that sent frames on this link but no kind answer yet gets this much longer before the link is released. */
+    const val SLOW_EXTRA_MS = 10_000L
+
     /** [complete]: init carries on and reports success. [error]: shown as a blocking Error event. [log]: one line in the App log. */
     data class Decision(val complete: Boolean, val error: String? = null, val log: String? = null)
 
@@ -22,9 +25,13 @@ object InitCheck {
      * [kindKnown] false: no kind answer came on this link at all, so nobody knows a button was pressed (the
      * watch can stay silent on many links in a row). Init ends without an error; the caller releases the link.
      */
-    fun decide(button: IO.WatchButton?, automatic: Boolean, kindKnown: Boolean = true): Decision {
+    fun decide(button: IO.WatchButton?, automatic: Boolean, kindKnown: Boolean = true, framesSeen: Int = 0): Decision {
         if (button == null && !kindKnown) {
-            return Decision(false, log = "The watch answered nothing on this link (no kind answer, no button info); released, no popup")
+            return Decision(
+                false,
+                log = if (framesSeen > 0) "The watch answered slowly on this link ($framesSeen frames, no kind answer, no button info); released, no popup"
+                else "The watch answered nothing on this link (no kind answer, no button info); released, no popup",
+            )
         }
         val problem =
             when (button) {

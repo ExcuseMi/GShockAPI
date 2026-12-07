@@ -91,4 +91,22 @@ class InitButtonTest {
         // A known kind keeps the rule: a user-started connection that failed is a blocking error.
         assertEquals("Timed out waiting for button info from the watch", InitCheck.decide(null, automatic = false, kindKnown = true).error)
     }
+
+    /** A watch that sent other frames on the link answered slowly: the line says so, not "answered nothing". */
+    @Test fun aSlowWatchIsNotCalledSilent() {
+        val slow = InitCheck.decide(null, automatic = false, kindKnown = false, framesSeen = 2)
+        assertFalse(slow.complete)
+        assertNull(slow.error)
+        assertTrue(slow.log!!, slow.log!!.startsWith("The watch answered slowly on this link (2 frames"))
+        assertTrue(InitCheck.decide(null, automatic = false, kindKnown = false).log!!.startsWith("The watch answered nothing"))
+    }
+
+    @Test fun aNewLinkStartsTheFrameCountAgain() {
+        singleSetup.reset()
+        singleSetup.onFrame()
+        singleSetup.onFrame()
+        assertEquals(2, singleSetup.framesThisLink)
+        singleSetup.onLinkLost()
+        assertEquals(0, singleSetup.framesThisLink)
+    }
 }

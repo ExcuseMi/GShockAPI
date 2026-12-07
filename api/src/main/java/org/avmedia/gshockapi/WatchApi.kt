@@ -72,7 +72,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
         } catch (error: Exception) {
             Timber.e(error, "Failed to read app info; continuing watch initialization")
         }
-        val button =
+        var button =
             try {
                 Timber.i("Requesting watch button info")
                 withTimeoutOrNull(InitCheck.BUTTON_TIMEOUT_MS) { getPressedButton() }
@@ -83,9 +83,18 @@ class WatchApi internal constructor(private val link: WatchLink) {
                 null
             }
         val setup = link.connection.setup
-        val decision = InitCheck.decide(button, setup.isAutomaticConnect(), kindKnown = setup.lastKind != null)
+        // A watch that answered other frames on this link but not the kind yet is slow (a long interval), not silent:
+        // one more wait for the kind answer before the link is released.
+        if (button == null && setup.lastKind == null && setup.framesThisLink > 0) {
+            ConnectionKeepAlive.log("No kind answer yet, but the watch sent ${setup.framesThisLink} frames on this link: waiting ${InitCheck.SLOW_EXTRA_MS / 1000} s more")
+            withTimeoutOrNull(InitCheck.SLOW_EXTRA_MS) { while (setup.lastKind == null) kotlinx.coroutines.delay(100) }
+            // The kind answer came late: the button info is asked once more.
+            if (setup.lastKind != null) button = runCatching { withTimeoutOrNull(InitCheck.BUTTON_TIMEOUT_MS) { getPressedButton() } }
+                .onFailure { if (it is CancellationException) throw it }.getOrNull()
+        }
+        val decision = InitCheck.decide(button, setup.isAutomaticConnect(), kindKnown = setup.lastKind != null, framesSeen = setup.framesThisLink)
         decision.log?.let {
-            Timber.w(it)
+            if (decision.error == null) Timber.i(it) else Timber.w(it)
             ConnectionKeepAlive.log(it)
         }
         if (decision.complete && decision.error == null) {

@@ -85,6 +85,19 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** The link dropped (the watch reconnects by itself, no `connect()`): the next `0x10` answer starts a new setup. */
     fun onLinkLost() = reset()
 
+    /** Counts the links: [reset] starts a new one, so a wait that sees another number knows its link is gone. */
+    @Volatile var linkNumber = 0
+        private set
+
+    /** The frames the watch sent on this link (any characteristic): an init that got no `0x10` still knows it answered. */
+    @Volatile var framesThisLink = 0
+        private set
+
+    fun onFrame() { framesThisLink++ }
+
+    /** How [awaitWatchSetupResult] ended. */
+    enum class SetupWait { READY, TIMED_OUT, LINK_GONE }
+
     /**
      * A LifeLog or workout transfer ended: run the setup that was deferred while it was active.
      * Chosen over running the setup first: the transfer already holds the exchange lock when the `0x10` answer arrives.
@@ -131,9 +144,11 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      */
     suspend fun awaitIdle(timeoutMs: Long = SETUP_WAIT_MS, pollMs: Long = 100): Boolean {
         if (!isRunning()) return true
+        val link = linkNumber
         ConnectionKeepAlive.log("waiting for the connection setup ($step) before starting")
         val done = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
-            while (isRunning()) kotlinx.coroutines.delay(pollMs)
+            // The link ended: its setup will not run on, the wait is over.
+            while (isRunning() && linkNumber == link) kotlinx.coroutines.delay(pollMs)
             true
         } ?: false
         if (!done) ConnectionKeepAlive.log("connection setup still at $step after ${timeoutMs / 1000} s, going on")
@@ -152,13 +167,18 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      * both are so within [timeoutMs]; false: the transfer is left out on this link (a transfer started without `47 01` on a
      * first connection after pairing got no answer and the watch dropped the link). Waiting holds nothing: settings reads go on.
      */
-    suspend fun awaitWatchSetup(timeoutMs: Long = watchSetupWaitMs): Boolean {
+    suspend fun awaitWatchSetup(timeoutMs: Long = watchSetupWaitMs): Boolean = awaitWatchSetupResult(timeoutMs) == SetupWait.READY
+
+    /** [awaitWatchSetup], saying why it ended: [SetupWait.LINK_GONE] at once when the link ends meanwhile. */
+    suspend fun awaitWatchSetupResult(timeoutMs: Long = watchSetupWaitMs): SetupWait {
+        val link = linkNumber
         awaitIdle()
-        if (watchSetupDone) return true
+        if (linkNumber != link) return SetupWait.LINK_GONE
+        if (watchSetupDone) return SetupWait.READY
         return kotlinx.coroutines.withTimeoutOrNull(timeoutMs.milliseconds) {
-            while (!watchSetupDone) kotlinx.coroutines.delay(100.milliseconds)
-            true
-        } ?: false
+            while (!watchSetupDone && linkNumber == link) kotlinx.coroutines.delay(100.milliseconds)
+            if (watchSetupDone && linkNumber == link) SetupWait.READY else SetupWait.LINK_GONE
+        } ?: SetupWait.TIMED_OUT
     }
 
     /** `47 01` came (called by this link's [ConnectionKeepAlive.onSetup]). */
@@ -167,6 +187,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     }
 
     fun reset() {
+        linkNumber++
+        framesThisLink = 0
         watchSetupDone = false
         lastKind = null
         runCatching { onReset() }

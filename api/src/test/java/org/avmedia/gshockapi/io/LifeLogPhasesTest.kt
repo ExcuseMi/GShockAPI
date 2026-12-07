@@ -97,4 +97,15 @@ class LifeLogPhasesTest {
         val line = p.line(1_000, "done", 390.0, 30.0, java.util.Locale.ROOT, latencyBefore = 4, latencyAfter = 0)
         assertTrue(line, line.endsWith("; link 390 ms latency 4 to 30 ms latency 0"))
     }
+
+    /** The line is for the App log, which is English: a Dutch phone still writes "7.6 s", not "7,6 s". */
+    @Test fun theLineUsesUsNumbersWhateverThePhonesLanguage() {
+        val before = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        try {
+            assertEquals("LifeLog phases (link lost): setup 7.6 s", LifeLogPhases(askedMs = 0, startedMs = 0).line(7_600, "link lost"))
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
 }

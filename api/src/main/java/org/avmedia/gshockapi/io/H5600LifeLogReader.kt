@@ -56,6 +56,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         private const val PREPARING_RETRY_MS = 2_000L
         private const val REASON_PREPARING: Byte = 0x07
 
+        /** A busy answer with reason 4: the watch is in a state that takes no LifeLog read until its link ends. */
+        private const val REASON_BUSY: Byte = 0x04
+
         /** While the outbox is empty the job looks this often whether a more urgent job waits. */
         private const val IDLE_TURN_MS = 200L
 
@@ -82,6 +85,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
      * ready by then was not ready again within the same read, so the read ends.
      */
     @Volatile internal var readyWaitMs = 35_000L
+
+    /**
+     * A watch whose poll answers are all busy with reason 4 from the first one is left alone after this long: in every
+     * read seen it stayed so until it ended the link itself (about a minute later), and the next link read fine.
+     */
+    @Volatile internal var busyGiveUpMs = 8_000L
 
     /**
      * Once the watch is ready: no frame from it for this long ends the attempt (before, a stream that stopped held the
@@ -136,6 +145,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         var watchCondition: ByteArray? = null
         var bulkCount = 0
         var silent = false
+
+        /** The watch answered every poll busy with reason 4: the read is left for its next link. */
+        @Volatile var busy = false
 
         /** The watch refused the read in a poll answer (1: battery low, 2: too cold): no further attempt. */
         @Volatile var refusedReason: Int? = null
@@ -295,7 +307,11 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         firstAttemptDone = false
         requestStartedMs = System.currentTimeMillis()
         try {
-            if (!watchSetupReady()) return StepCounterData.unavailable()
+            when (watchSetupReady()) {
+                org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.READY -> {}
+                org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.LINK_GONE -> return StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_DROPPED)
+                org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.TIMED_OUT -> return StepCounterData.unavailable()
+            }
             // The short connection interval for the read, held until it ended ([org.avmedia.gshockapi.link.LinkSpeedHold]).
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time. The short interval is asked again when the transfer really starts.
@@ -339,18 +355,28 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     /**
      * The connection setup runs first and the watch's own setup ends with `47 01`: before that no transfer and no setup
-     * reads of ours (they took the setup's answers). Without `47 01` the read is left out on this link (false).
+     * reads of ours (they took the setup's answers). Without `47 01` the read is left out on this link: when the wait
+     * timed out, or at once when the link ended meanwhile.
      */
-    private suspend fun watchSetupReady(): Boolean {
+    private suspend fun watchSetupReady(): org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait {
         if (!link.connection.setup.watchSetupDone) {
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read waits for 47 01 (the watch's setup)")
         }
-        if (link.connection.setup.awaitWatchSetup()) return true
-        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-            "LifeLog read left out: no 47 01 in ${link.connection.setup.watchSetupWaitMs / 1000} s on this link",
-        )
-        lastError = "The watch has not finished its setup on this connection. The LifeLog is read at the next connection."
-        return false
+        val wait = link.connection.setup.awaitWatchSetupResult()
+        when (wait) {
+            org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.READY -> {}
+            org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.LINK_GONE -> {
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read left out: the link dropped while it waited for 47 01; read at the next link")
+                lastError = "The watch disconnected before its setup was done. The LifeLog is read at the next connection."
+            }
+            org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.TIMED_OUT -> {
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                    "LifeLog read left out: no 47 01 in ${link.connection.setup.watchSetupWaitMs / 1000} s on this link",
+                )
+                lastError = "The watch has not finished its setup on this connection. The LifeLog is read at the next connection."
+            }
+        }
+        return wait
     }
 
     /** Up to [MAX_TRANSFER_ATTEMPTS] attempts; a dropped link, a watch not ready or a damaged block ends them at once. */
@@ -457,6 +483,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             outcome = when {
                 transfer.lost -> "link lost"
                 transfer.refusedReason != null -> "refused"
+                transfer.busy -> "watch busy"
                 transfer.silent -> "not ready"
                 transfer.damagedBlock != null -> "damaged block"
                 transfer.stalled -> "stalled"
@@ -472,6 +499,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val failed =
                 when {
                     transfer.refusedReason != null -> refused(transfer.refusedReason!!)
+                    transfer.busy -> busyUntilNextLink()
                     transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true, stop = "the watch was not ready in ${readyWaitMs / 1000} s")
                     // Timed out: like a stall, only the confirmed blocks are kept; the rest stays on the watch.
                     transfer.damagedBlock != null || transfer.stalled || transfer.timedOut -> afterStall(transfer, stepGoal)
@@ -676,6 +704,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         return AttemptOutcome(kept.copy(stoppedEarly = true), restart = false)
     }
 
+    /** The watch answered busy (reason 4) from the first poll: the read ends now and is for its next link. Expected: no warning. */
+    private fun busyUntilNextLink(): AttemptOutcome {
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read: the watch is busy (reason 4); read at the next link")
+        lastError = "The watch is busy. The LifeLog is read at the next connection."
+        return AttemptOutcome(StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_BUSY), restart = false)
+    }
+
     /** The watch refused the read in a poll answer: it ends now with that reason, without a further attempt. */
     private fun refused(reason: Int): AttemptOutcome {
         val why =
@@ -711,12 +746,21 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     private suspend fun keepPolling(transfer: Transfer) {
         val started = System.currentTimeMillis()
         var notReady = 0
+        // Every answer so far busy with reason 4 (null: none yet).
+        var onlyBusy: Boolean? = null
         while (!transfer.finished.isCompleted) {
             // On the short interval an answer is back within two events, so a silent watch is asked again sooner.
             val waitMs = if (linkShort()) SHORT_LINK_POLL_MS else POLL_REPLY_TIMEOUT_MS
             val reply = withTimeoutOrNull(waitMs.milliseconds) { transfer.convoyReplies.receive() }
             if (!synchronized(lock) { transfer.sync.isPolling }) break
             notReady++
+            if (reply != null) onlyBusy = onlyBusy != false && reply.size >= 3 && reply[0] == 0x00.toByte() && reply[1] != 0x00.toByte() && reply[2] == REASON_BUSY
+            if (onlyBusy == true && System.currentTimeMillis() - started > busyGiveUpMs) {
+                Timber.i("H5600: watch busy (reason 4) since the first poll, $notReady polls; the read waits for the next link")
+                transfer.busy = true
+                finish(transfer)
+                break
+            }
             if (System.currentTimeMillis() - started > readyWaitMs) {
                 Timber.w("H5600: watch not ready after ${readyWaitMs / 1000} s ($notReady polls); the read ends")
                 transfer.silent = true
@@ -728,7 +772,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             } else {
                 // `00 01 07`: in preparation, the next poll after 2 s.
                 val preparing = reply.size >= 3 && reply[0] == 0x00.toByte() && reply[1] != 0x00.toByte() && reply[2] == REASON_PREPARING
-                Timber.w("H5600: watch busy${if (preparing) " (in preparation)" else ""}, retry #$notReady")
+                if (onlyBusy == true) Timber.i("H5600: watch busy (reason 4), retry #$notReady")
+                else Timber.w("H5600: watch busy${if (preparing) " (in preparation)" else ""}, retry #$notReady")
                 delay((if (preparing) PREPARING_RETRY_MS else POLL_REPLY_TIMEOUT_MS).milliseconds)
             }
             // The watch may have become ready during the wait: a poll then lands in the middle of the handshake.

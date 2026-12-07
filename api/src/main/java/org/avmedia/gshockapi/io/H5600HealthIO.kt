@@ -31,6 +31,10 @@ object H5600HealthIO {
         get() = reader.readyWaitMs
         set(value) { reader.readyWaitMs = value }
 
+    internal var busyGiveUpMs: Long
+        get() = reader.busyGiveUpMs
+        set(value) { reader.busyGiveUpMs = value }
+
     internal var stepCounterSupported: () -> Boolean
         get() = reader.stepCounterSupported
         set(value) { reader.stepCounterSupported = value }

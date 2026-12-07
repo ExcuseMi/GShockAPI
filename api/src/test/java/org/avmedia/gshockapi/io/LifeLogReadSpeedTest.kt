@@ -29,7 +29,7 @@ import org.junit.Test
  * it answers three polls busy (`00 01`), is silent while it prepares and answers ready 10 s after the first START (log e
  * 14:38:59 to 14:39:10). No new data: the transfer is the parameter exchange and END.
  */
-private class SlowLinkWatch(private val prepMs: Long = 10_000L) : WatchTransport {
+private class SlowLinkWatch(private val prepMs: Long = 10_000L, private val busyReason4: Boolean = false) : WatchTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val reads = CopyOnWriteArrayList<Int>()
     @Volatile private var firstStart = 0L
@@ -82,6 +82,7 @@ private class SlowLinkWatch(private val prepMs: Long = 10_000L) : WatchTransport
                 f.size == 3 && f.all { it == 0 } -> {
                     val ready = firstStart != 0L && System.currentTimeMillis() - firstStart >= prepMs
                     when {
+                        busyReason4 -> later { convoy(0, 1, 4) }
                         ready -> later { convoy(0, 0, 0) }
                         busyAnswers < 3 -> { busyAnswers++; later { convoy(0, 1, 0) } }
                         else -> Unit // preparing: silent
@@ -117,6 +118,7 @@ class LifeLogReadSpeedTest {
     @After fun restore() {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
         H5600HealthIO.readyWaitMs = 35_000L
+        H5600HealthIO.busyGiveUpMs = 8_000L
         WatchLink.queue = savedQueue
         WatchLink.link.gatt = savedGatt
         singleSetup.reset()
@@ -214,6 +216,37 @@ class LifeLogReadSpeedTest {
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog attempt 1 of 3 failed: the watch did not answer") })
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read ended: the watch was not ready in 1 s, no further attempt in this read") })
         assertTrue(lines.toString(), lines.none { it.contains("LifeLog read failed after") })
+    }
+
+    /** A watch that answers busy with reason 4 from the first poll stays so until its link ends: the read stops early. */
+    @Test fun aWatchBusyWithReason4FromTheFirstPollLeavesTheReadForTheNextLink() = runBlocking {
+        H5600HealthIO.busyGiveUpMs = 1_500L
+        val watch = SlowLinkWatch(prepMs = 0, busyReason4 = true)
+        install(watch)
+        singleSetup.onWatchSetupDone()
+        val started = System.currentTimeMillis()
+        val data = H5600HealthIO.request(peek = true)
+        assertEquals(null, data.h5600)
+        assertEquals(org.avmedia.gshockapi.model.StepCounterData.NEXT_LINK_BUSY, data.atNextLink)
+        // Not the 35 s of a watch that is preparing.
+        assertTrue(System.currentTimeMillis() - started < 20_000)
+        val lines = TestLog.recentEvents()
+        assertEquals(lines.toString(), 1, lines.count { it.contains("LifeLog read starts") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read: the watch is busy (reason 4); read at the next link") })
+    }
+
+    /** The link ends while the read waits for `47 01`: the wait ends at once, the read is for the next link. */
+    @Test fun aLinkThatEndsDuringTheWaitForTheWatchsSetupEndsTheWaitAtOnce() = runBlocking {
+        val watch = SlowLinkWatch(prepMs = 0)
+        install(watch)
+        val drop = CoroutineScope(Dispatchers.IO).launch { delay(500); singleSetup.onLinkLost() }
+        val started = System.currentTimeMillis()
+        val data = H5600HealthIO.request(peek = true)
+        drop.join()
+        assertEquals(org.avmedia.gshockapi.model.StepCounterData.NEXT_LINK_DROPPED, data.atNextLink)
+        assertTrue(System.currentTimeMillis() - started < 10_000)
+        assertEquals(emptyList<Int>(), watch.reads.toList())
+        assertTrue(TestLog.recentEvents().toString(), TestLog.recentEvents().any { it.endsWith("LifeLog read left out: the link dropped while it waited for 47 01; read at the next link") })
     }
 
     @Test fun theReadyWaitIs35Seconds() {

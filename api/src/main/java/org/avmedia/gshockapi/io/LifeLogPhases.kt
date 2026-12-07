@@ -61,7 +61,7 @@ class LifeLogPhases(
      * [linkAfter]: the connection interval at the start and at the end, null when the phone reported none; with the
      * latency of each when the phone reported it (latency 4 on the long interval is what makes the change take 12 s).
      */
-    fun line(finishedMs: Long, outcome: String, linkBefore: Double? = null, linkAfter: Double? = null, locale: Locale = Locale.getDefault(), latencyBefore: Int? = null, latencyAfter: Int? = null): String {
+    fun line(finishedMs: Long, outcome: String, linkBefore: Double? = null, linkAfter: Double? = null, locale: Locale = Locale.US, latencyBefore: Int? = null, latencyAfter: Int? = null): String {
         fun s(from: Long, to: Long) = String.format(locale, "%.1f s", (to - from).coerceAtLeast(0L) / 1000.0)
         val parts = mutableListOf<String>()
         if (startedMs - askedMs >= SHOWN_WAIT_MS) {
