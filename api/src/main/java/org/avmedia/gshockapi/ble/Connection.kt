@@ -70,6 +70,9 @@ object Connection {
 
     fun isInitialized(): Boolean = bleManager != null
 
+    /** The application context once [init] ran (null before, and in JVM tests). */
+    internal fun contextOrNull(): Context? = if (::appContext.isInitialized) appContext else null
+
     @Synchronized
     fun init(context: Context) {
         if (!::appContext.isInitialized) {

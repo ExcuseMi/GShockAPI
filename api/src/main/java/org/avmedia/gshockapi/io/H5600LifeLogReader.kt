@@ -52,8 +52,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         /** The wait for a poll's answer once the link is short; a busy answer still waits [POLL_REPLY_TIMEOUT_MS] before the next poll. */
         private const val SHORT_LINK_POLL_MS = 300L
 
-        /** A busy answer with reason 7 (in preparation): the next poll waits this long. */
-        private const val PREPARING_RETRY_MS = 2_000L
+        /** The wake lock of an attempt is held at most this long (its time limit, the ready wait and the close on top). */
+        private const val AWAKE_MAX_MS = OVERALL_TIMEOUT_MS + 90_000L
         private const val REASON_PREPARING: Byte = 0x07
 
         /** A busy answer with reason 4: the watch is in a state that takes no LifeLog read until its link ends. */
@@ -114,6 +114,17 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
      * read seen it stayed so until it ended the link itself (about a minute later), and the next link read fine.
      */
     @Volatile internal var busyGiveUpMs = 8_000L
+
+    /** A busy answer with reason 7 (in preparation): the next poll waits this long. */
+    @Volatile internal var preparingRetryMs = 2_000L
+
+    /**
+     * A watch still in preparation (reason 7) this long after its first such answer is asked less often: the wait before
+     * each further poll doubles from [preparingRetryMs] up to [preparingBackOffMaxMs]. A read that worked was ready within
+     * about 6 s of START; one right after a stall stayed in preparation the whole wait, and polled 28 times for nothing.
+     */
+    @Volatile internal var preparingBackOffAfterMs = 12_000L
+    @Volatile internal var preparingBackOffMaxMs = 8_000L
 
     /**
      * Once the watch is ready: no frame from it for this long ends the attempt (before, a stream that stopped held the
@@ -438,7 +449,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             }
             val outcome =
                 if (linkLostDuringRequest)AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
-                else runAttempt(ZoneId.systemDefault(), peek, job, last = attempt == MAX_TRANSFER_ATTEMPTS)
+                else ReadAwake.during(AWAKE_MAX_MS) { runAttempt(ZoneId.systemDefault(), peek, job, last = attempt == MAX_TRANSFER_ATTEMPTS) }
             if (outcome.lost || linkLostDuringRequest) {
                 lastError = "The watch disconnected during the LifeLog read. It is read again at the next connection."
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped: the link dropped (attempt $attempt)")
@@ -701,15 +712,21 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
      */
     private suspend fun watchStall(transfer: Transfer) {
         transfer.lastActivityMs = System.currentTimeMillis()
+        var nextCheckMs = minOf(minOf(stallMs, stallAfterBlockMs) / 4, 1_000L).coerceAtLeast(10L)
         while (!transfer.finished.isCompleted) {
-            delay(minOf(minOf(stallMs, stallAfterBlockMs) / 4, 1_000L).coerceAtLeast(10L))
+            delay(nextCheckMs)
+            nextCheckMs = minOf(minOf(stallMs, stallAfterBlockMs) / 4, 1_000L).coerceAtLeast(10L)
             // Another job has the link (its commands may take longer than the limit): the watch waits for us, no stall.
             if (transfer.yielding) continue
             val now = System.currentTimeMillis()
             val quiet = now - transfer.lastActivityMs
             val line = synchronized(lock) {
                 val limit = if (transfer.confirmed.isEmpty()) stallMs else minOf(stallMs, stallAfterBlockMs)
-                if (quiet <= limit || transfer.finished.isCompleted) return@synchronized null
+                if (quiet <= limit || transfer.finished.isCompleted) {
+                    // The next check lands just past the limit, not up to a whole check later.
+                    nextCheckMs = nextCheckMs.coerceAtMost(limit - quiet + 5).coerceAtLeast(10L)
+                    return@synchronized null
+                }
                 transfer.stallLimitMs = limit
                 val open = transfer.announcements.keys.lastOrNull { it !in transfer.confirmed }
                 stallLine(
@@ -808,6 +825,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         var notReady = 0
         // Every answer so far busy with reason 4 (null: none yet).
         var onlyBusy: Boolean? = null
+        // The first answer in preparation (reason 7), and the wait before the next poll once the back-off began.
+        var preparingSince: Long? = null
+        var backOffMs = 0L
         while (!transfer.finished.isCompleted) {
             // On the short interval an answer is back within two events, so a silent watch is asked again sooner.
             val waitMs = if (linkShort()) SHORT_LINK_POLL_MS else POLL_REPLY_TIMEOUT_MS
@@ -827,15 +847,35 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 finish(transfer)
                 break
             }
+            // `00 01 07`: in preparation, the next poll after [preparingRetryMs].
+            val preparing = reply != null && reply.size >= 3 && reply[0] == 0x00.toByte() && reply[1] != 0x00.toByte() && reply[2] == REASON_PREPARING
+            val now = System.currentTimeMillis()
+            if (preparing && preparingSince == null) preparingSince = now
             if (reply == null) {
                 Timber.w("H5600: no reply to poll within $waitMs ms, retry #$notReady")
             } else {
-                // `00 01 07`: in preparation, the next poll after 2 s.
-                val preparing = reply.size >= 3 && reply[0] == 0x00.toByte() && reply[1] != 0x00.toByte() && reply[2] == REASON_PREPARING
                 if (onlyBusy == true) Timber.i("H5600: watch busy (reason 4), retry #$notReady")
                 else Timber.w("H5600: watch busy${if (preparing) " (in preparation)" else ""}, retry #$notReady")
-                delay((if (preparing) PREPARING_RETRY_MS else POLL_REPLY_TIMEOUT_MS).milliseconds)
             }
+            val since = preparingSince
+            val pause =
+                if (since != null && now - since >= preparingBackOffAfterMs) {
+                    // Silent polls in that state wait too: the watch answers again when it is ready.
+                    if (backOffMs == 0L) {
+                        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                            "LifeLog poll: the watch is still in preparation (reason 7) after ${(now - since) / 1000} s; polls back off up to ${preparingBackOffMaxMs / 1000} s apart",
+                        )
+                    }
+                    backOffMs = (if (backOffMs == 0L) preparingRetryMs * 2 else backOffMs * 2).coerceAtMost(preparingBackOffMaxMs)
+                    backOffMs
+                } else when {
+                    reply == null -> 0L
+                    preparing -> preparingRetryMs
+                    else -> POLL_REPLY_TIMEOUT_MS
+                }
+            // Never past the ready wait: the attempt ends then, not a whole back-off later.
+            val left = started + readyWaitMs - now
+            if (pause > 0 && left > 0) delay(minOf(pause, left + 5).milliseconds)
             // The watch may have become ready during the wait: a poll then lands in the middle of the handshake.
             val send = synchronized(lock) {
                 (transfer.sync.isPolling && !transfer.finished.isCompleted).also { if (it) transfer.phases?.pollSent() }

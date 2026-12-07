@@ -122,6 +122,9 @@ class LifeLogStallTest {
     private val reader get() = WatchLink.transfers.lifeLog
     private val savedStall = reader.stallMs
     private val savedAfterBlock = reader.stallAfterBlockMs
+    private val savedReadyWait = reader.readyWaitMs
+    private val savedPreparing = Triple(reader.preparingRetryMs, reader.preparingBackOffAfterMs, reader.preparingBackOffMaxMs)
+    private val savedHold = ReadAwake.hold
 
     @Before fun install() {
         H5600HealthIO.stepCounterSupported = { true }
@@ -137,6 +140,11 @@ class LifeLogStallTest {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
         reader.stallMs = savedStall
         reader.stallAfterBlockMs = savedAfterBlock
+        reader.readyWaitMs = savedReadyWait
+        reader.preparingRetryMs = savedPreparing.first
+        reader.preparingBackOffAfterMs = savedPreparing.second
+        reader.preparingBackOffMaxMs = savedPreparing.third
+        ReadAwake.hold = savedHold
         WatchLink.queue = savedQueue
         singleSetup.reset()
     }
@@ -272,5 +280,44 @@ class LifeLogStallTest {
         assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog poll: not ready, answer 00 01 04 (reason 4: busy)") })
         assertEquals(lines.toString(), 1, lines.count { it.endsWith("LifeLog poll: not ready, answer 00 01 07 (reason 7: in preparation)") })
         assertEquals(lines.toString(), 2, lines.count { it.contains("LifeLog poll: not ready") })
+    }
+
+    /** The stall ends the attempt just past its limit (a check lands at the limit), with the phone kept awake meanwhile. */
+    @Test fun theStallFiresCloseToItsLimitWhileTheCpuIsHeldAwake() = runBlocking {
+        reader.stallMs = 8_000
+        reader.stallAfterBlockMs = 1_500
+        val held = AtomicInteger()
+        val released = AtomicInteger()
+        var maxMs = 0L
+        ReadAwake.hold = { max -> held.incrementAndGet(); maxMs = max; { released.incrementAndGet() } }
+        WatchLink.queue = WatchQueue(transport = StallingWatch(confirmHeader = true), readTimeoutMs = 2_000)
+        val data = withTimeout(20_000) { H5600HealthIO.request(peek = true) }
+        assertNotNull(data.h5600)
+        val line = TestLog.recentEvents().first { it.contains("LifeLog stall: no frame from the watch for ") }
+        val quiet = Regex("for ([0-9.]+) s \\(limit 1 s\\)").find(line)!!.groupValues[1].toDouble()
+        assertTrue("noticed after $quiet s with a 1.5 s limit: $line", quiet >= 1.5 && quiet < 1.8)
+        assertEquals("one wake lock for the one attempt", 1, held.get())
+        assertEquals("released when the attempt ended", 1, released.get())
+        assertTrue("held for at least the attempt's time limit: $maxMs", maxMs >= 180_000L)
+    }
+
+    /** A watch that stays in preparation (reason 7) is polled less and less often, not every 2 s for the whole wait. */
+    @Test fun aWatchStillInPreparationIsPolledLessOften() = runBlocking {
+        reader.readyWaitMs = 4_000
+        reader.preparingRetryMs = 100
+        reader.preparingBackOffAfterMs = 500
+        reader.preparingBackOffMaxMs = 800
+        val watch = StallingWatch(confirmHeader = true, notReady = List(500) { listOf(0, 1, 7) })
+        WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
+        val started = System.currentTimeMillis()
+        val data = withTimeout(30_000) { H5600HealthIO.request(peek = true) }
+        val seconds = (System.currentTimeMillis() - started) / 1000.0
+        val lines = TestLog.recentEvents()
+        assertNull(data.h5600)
+        // Without the back-off: one poll about every 100 ms for 4 s (over 30).
+        assertTrue("polled ${watch.polls.get()} times: $lines", watch.polls.get() in 5..14)
+        assertEquals(lines.toString(), 1, lines.count { it.contains("LifeLog poll: the watch is still in preparation (reason 7) after 0 s; polls back off up to 0 s apart") })
+        assertEquals("one attempt: $lines", 1, lines.count { it.contains("LifeLog read starts") })
+        assertTrue("the ready wait still ends the attempt: $seconds s", seconds < 8.0)
     }
 }
