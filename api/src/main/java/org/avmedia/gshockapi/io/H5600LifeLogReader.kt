@@ -78,6 +78,29 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         private const val KIND_ABORT: Byte = 0x03
 
         fun channelOf(hex: String): H5600Channel = H5600LifeLogSync.channelOf(h5600Bytes(hex))
+
+        /** A frame for the stall line: its channel, first two bytes (the kind, no data) and size ("convoy 05 3a (20 B)"). */
+        internal fun frameKind(channel: H5600Channel, bytes: ByteArray): String =
+            "${channel.name.lowercase()} ${bytes.take(2).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }} (${bytes.size} B)"
+
+        /**
+         * The line at a stall: how long the watch was quiet and the limit, its last frame and that frame's age, the
+         * watch's own `07` in the data phase and the block acks sent again, the link now, the blocks confirmed and the
+         * open one ([open]: the last announced block not confirmed, [openFrames] convoy frames since the last confirm).
+         * Only kinds and counts, no data.
+         */
+        internal fun stallLine(
+            quietMs: Long, limitMs: Long, lastFrame: String?, lastFrameAgoMs: Long?, watch07: Int, ackResends: Int,
+            intervalMs: Double?, latency: Int?, confirmed: Int, open: Int?, openFrames: Int, notConfirmed: Int,
+        ): String {
+            fun s(ms: Long) = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+            val last = if (lastFrame == null || lastFrameAgoMs == null) "no frame since ready" else "last frame $lastFrame ${s(lastFrameAgoMs)} ago"
+            val linkNow = if (intervalMs == null) "unknown" else String.format(java.util.Locale.US, "%.0f ms", intervalMs) + (latency?.let { " latency $it" } ?: "")
+            val block = if (open == null) "between blocks (none open)" else "open block %02x (%d frames)".format(open, openFrames)
+            return "LifeLog stall: no frame from the watch for ${s(quietMs)} (limit ${limitMs / 1000} s); $last; " +
+                "the watch's 07: $watch07, block ack sent again: $ackResends; link $linkNow; " +
+                "$confirmed blocks confirmed, $notConfirmed announced not confirmed, $block"
+        }
     }
 
     /**
@@ -95,9 +118,17 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     /**
      * Once the watch is ready: no frame from it for this long ends the attempt (before, a stream that stopped held the
      * link for the attempt's whole 180 s). Longer than the watch's own pauses between blocks (a few seconds), because a
-     * block that is not confirmed stays on the watch and is read again; the blocks confirmed so far are kept.
+     * block that is not confirmed stays on the watch and is read again; the blocks confirmed so far are kept. This one
+     * holds until the first block is confirmed (the watch may still be preparing), [stallAfterBlockMs] after it.
      */
     @Volatile internal var stallMs = 20_000L
+
+    /**
+     * The stall limit once a block of the attempt was confirmed: block gaps in a good read are 1 to 2 s, and a stream
+     * that stopped this long never went on by itself in the field (also not after the block ack sent again at 3 s).
+     * Never longer than [stallMs].
+     */
+    @Volatile internal var stallAfterBlockMs = 10_000L
 
     /** How long each step of the close sequence waits for the watch's kind-4 reply before the fallback. */
     @Volatile internal var closeReplyMs = 5_000L
@@ -160,6 +191,17 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
         /** No frame for the stall limit: the attempt ended. */
         @Volatile var stalled = false
+
+        /** The stall limit that ended the attempt ([stallMs] or [stallAfterBlockMs]). */
+        @Volatile var stallLimitMs = 0L
+
+        /** When the watch's last frame came (any channel, its `07` too) and what it was, for the stall line. */
+        @Volatile var lastFrameMs = 0L
+        @Volatile var lastFrame: String? = null
+
+        /** The watch's own convoy `07` in the data phase, and the block acks sent again after one. Under the lock. */
+        var watch07 = 0
+        var ackResends = 0
 
         /** The attempt's time limit ([OVERALL_TIMEOUT_MS]) ran out. */
         @Volatile var timedOut = false
@@ -653,20 +695,38 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         }.onFailure { Timber.w(it, "H5600: the sections line failed") }
     }
 
-    /** After the watch reported ready: ends the attempt when no frame came for [stallMs]. */
+    /**
+     * After the watch reported ready: ends the attempt when no frame came for [stallMs], [stallAfterBlockMs] once a
+     * block was confirmed. One line says what the stream looked like when it stopped ([stallLine]).
+     */
     private suspend fun watchStall(transfer: Transfer) {
         transfer.lastActivityMs = System.currentTimeMillis()
         while (!transfer.finished.isCompleted) {
-            delay(minOf(stallMs / 4, 1_000L).coerceAtLeast(10L))
+            delay(minOf(minOf(stallMs, stallAfterBlockMs) / 4, 1_000L).coerceAtLeast(10L))
             // Another job has the link (its commands may take longer than the limit): the watch waits for us, no stall.
             if (transfer.yielding) continue
-            val quiet = System.currentTimeMillis() - transfer.lastActivityMs
-            if (quiet > stallMs && !transfer.finished.isCompleted) {
-                Timber.w("H5600: no frame from the watch for $quiet ms; the attempt ends")
-                transfer.stalled = true
-                finish(transfer)
-                break
-            }
+            val now = System.currentTimeMillis()
+            val quiet = now - transfer.lastActivityMs
+            val line = synchronized(lock) {
+                val limit = if (transfer.confirmed.isEmpty()) stallMs else minOf(stallMs, stallAfterBlockMs)
+                if (quiet <= limit || transfer.finished.isCompleted) return@synchronized null
+                transfer.stallLimitMs = limit
+                val open = transfer.announcements.keys.lastOrNull { it !in transfer.confirmed }
+                stallLine(
+                    quietMs = quiet, limitMs = limit, lastFrame = transfer.lastFrame,
+                    lastFrameAgoMs = transfer.lastFrameMs.takeIf { it > 0 }?.let { now - it },
+                    watch07 = transfer.watch07, ackResends = transfer.ackResends,
+                    intervalMs = link.gatt.connectionIntervalMs(), latency = link.gatt.connectionLatency(),
+                    confirmed = transfer.confirmed.size, open = open,
+                    openFrames = transfer.notifications.size - transfer.confirmedNotifications,
+                    notConfirmed = transfer.announcements.keys.count { it !in transfer.confirmed },
+                )
+            } ?: continue
+            Timber.w("H5600: %s", line)
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(line)
+            transfer.stalled = true
+            finish(transfer)
+            break
         }
     }
 
@@ -688,7 +748,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
             when {
                 damaged != null -> "LifeLog attempt ended: $damaged, the block is not confirmed ($blocks blocks confirmed before)"
-                transfer.stalled -> "LifeLog attempt ended: no frame from the watch for ${stallMs / 1000} s ($blocks blocks confirmed before)"
+                transfer.stalled -> "LifeLog attempt ended: no frame from the watch for ${transfer.stallLimitMs / 1000} s ($blocks blocks confirmed before)"
                 else -> "LifeLog attempt ended: its ${OVERALL_TIMEOUT_MS / 1000} s ran out ($blocks blocks confirmed before)"
             },
         )
@@ -891,6 +951,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         if (transfer.damagedBlock != null) return
         val bytes = h5600Bytes(hex)
         val now = System.currentTimeMillis()
+        transfer.lastFrameMs = now
+        transfer.lastFrame = frameKind(channel, bytes)
         // The watch's own convoy `07` in the data phase is no progress: it waits for a block ack. Counted as activity, its
         // answers to the ack sent again kept the stall limit from ending a stuck attempt (0.1.263: 3 minutes, to the
         // attempt's time limit, instead of 20 s).
@@ -904,7 +966,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         transfer.convoyReplies.trySend(bytes)
                         when (bytes.firstOrNull()) {
                             KIND_4 -> transfer.kind4Replies.trySend(bytes)
-                            KIND_7 -> if (transfer.sync.isTransferring) resendAckLater(transfer)
+                            KIND_7 -> if (transfer.sync.isTransferring) { transfer.watch07++; resendAckLater(transfer) }
                             KIND_ABORT -> org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
                                 "LifeLog: the watch sent ${hex(bytes, HEX_PREVIEW_BYTES)} (${if (bytes.getOrNull(1) == 0x00.toByte()) "normal" else "abnormal"} end)",
                             )
@@ -988,6 +1050,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             delay(ackResendMs)
             if (transfer.finished.isCompleted || transfer.nextBlockFrames != seen) return@launch
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog: no next block ${ackResendMs} ms after the watch's 07, block ack sent again")
+            synchronized(lock) { transfer.ackResends++ }
             transfer.outbox.trySend(H5600LifeLogSync.blockAck())
         }
     }

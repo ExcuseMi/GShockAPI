@@ -121,6 +121,7 @@ class LifeLogStallTest {
     private val savedQueue = WatchLink.queue
     private val reader get() = WatchLink.transfers.lifeLog
     private val savedStall = reader.stallMs
+    private val savedAfterBlock = reader.stallAfterBlockMs
 
     @Before fun install() {
         H5600HealthIO.stepCounterSupported = { true }
@@ -128,18 +129,59 @@ class LifeLogStallTest {
         singleSetup.reset()
         singleSetup.onWatchSetupDone()
         reader.stallMs = 500
+        reader.stallAfterBlockMs = 500
         TestLog.clear()
     }
 
     @After fun restore() {
         H5600HealthIO.stepCounterSupported = { org.avmedia.gshockapi.WatchInfo.hasStepCounter }
         reader.stallMs = savedStall
+        reader.stallAfterBlockMs = savedAfterBlock
         WatchLink.queue = savedQueue
         singleSetup.reset()
     }
 
     @Test fun theDefaultLimitIsWellAboveTheWatchsOwnPauses() {
         assertEquals(20_000L, savedStall)
+        assertEquals("shorter once a block was confirmed", 10_000L, savedAfterBlock)
+    }
+
+    /** Once a block was confirmed the shorter limit ends the attempt; before it, the longer one holds. */
+    @Test fun theShorterLimitHoldsOnlyAfterAConfirmedBlock() = runBlocking {
+        reader.stallMs = 8_000
+        reader.stallAfterBlockMs = 300
+        val after = StallingWatch(confirmHeader = true)
+        WatchLink.queue = WatchQueue(transport = after, readTimeoutMs = 2_000)
+        var started = System.currentTimeMillis()
+        val data = withTimeout(20_000) { H5600HealthIO.request(peek = true) }
+        assertNotNull(data.h5600)
+        val afterBlock = System.currentTimeMillis() - started
+        assertTrue("after a confirmed block the attempt ended in $afterBlock ms, the limit there is 300 ms", afterBlock < 6_000)
+
+        reader.stallMs = 300
+        reader.stallAfterBlockMs = 8_000
+        TestLog.clear()
+        WatchLink.queue = WatchQueue(transport = StallingWatch(confirmHeader = false), readTimeoutMs = 2_000)
+        started = System.currentTimeMillis()
+        assertNull(withTimeout(20_000) { H5600HealthIO.request(peek = true) }.h5600)
+        val before = System.currentTimeMillis() - started
+        // With the 8 s limit three attempts would take over 24 s.
+        assertTrue("three attempts without a confirmed block took $before ms with a 300 ms limit", before < 15_000)
+        assertEquals(3, TestLog.recentEvents().count { it.contains("LifeLog stall: ") && it.contains("(limit 0 s)") && it.contains("0 blocks confirmed") })
+    }
+
+    @Test fun theStallLineNamesTheLastFrameTheLinkAndTheOpenBlock() {
+        assertEquals(
+            "LifeLog stall: no frame from the watch for 10.2 s (limit 10 s); last frame convoy 07 2e (3 B) 4.5 s ago; " +
+                "the watch's 07: 2, block ack sent again: 1; link 30 ms latency 0; 3 blocks confirmed, 1 announced not confirmed, open block 51 (12 frames)",
+            H5600LifeLogReader.stallLine(10_200, 10_000, "convoy 07 2e (3 B)", 4_500, 2, 1, 30.0, 0, 3, 0x51, 12, 1),
+        )
+        assertEquals(
+            "LifeLog stall: no frame from the watch for 20.0 s (limit 20 s); no frame since ready; " +
+                "the watch's 07: 0, block ack sent again: 0; link unknown; 0 blocks confirmed, 0 announced not confirmed, between blocks (none open)",
+            H5600LifeLogReader.stallLine(20_000, 20_000, null, null, 0, 0, null, null, 0, null, 0, 0),
+        )
+        assertEquals("convoy 05 aa (20 B)", H5600LifeLogReader.frameKind(H5600Channel.CONVOY, ByteArray(20) { if (it == 0) 5 else 0xAA.toByte() }))
     }
 
     @Test fun aStreamThatStopsAfterAConfirmedBlockKeepsThatBlockAndEndsTheRead() = runBlocking {
@@ -152,6 +194,8 @@ class LifeLogStallTest {
         assertNotNull("the confirmed header is decoded: $lines", data.h5600)
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog attempt ended: no frame from the watch for 0 s (1 blocks confirmed before)") })
         assertTrue(lines.toString(), lines.any { it.endsWith("LifeLog read stopped early: steps 1234 from 1 confirmed blocks, the rest stays on the watch") })
+        // The stall line: the open block 50 and its one fragment, the last frame that fragment.
+        assertTrue(lines.toString(), lines.any { it.contains("LifeLog stall: no frame from the watch for ") && it.contains("; last frame convoy 05 aa (20 B) ") && it.endsWith("1 blocks confirmed, 1 announced not confirmed, open block 50 (1 frames)") })
         // The sections the watch announced before it stopped: the open one is named.
         assertTrue(lines.toString(), lines.any { it.endsWith("[Health] LifeLog announced: 00/20 50/64; not confirmed: 50; stalled") })
         assertTrue(H5600HealthIO.lastError.orEmpty(), H5600HealthIO.lastError.orEmpty().contains("stopped answering"))
@@ -179,6 +223,7 @@ class LifeLogStallTest {
         val watch = StallingWatch(confirmHeader = true)
         WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
         reader.stallMs = 800
+        reader.stallAfterBlockMs = 800
         val read = async(Dispatchers.Default) { H5600HealthIO.request(peek = true) }
         withTimeout(10_000) { while (watch.starts.get() == 0) delay(10) }
         val jobEnd = java.util.concurrent.atomic.AtomicLong()
