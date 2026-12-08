@@ -71,8 +71,23 @@ class H5600HealthDecoderTest {
         assertEquals(60, data.hourlyByHour[18])
         assertEquals(3, data.hourlyIntervals.size)
         assertEquals(1263, data.h5600?.energyKcal)
-        // Energy slots are kcal x 128, each cut to whole kcal: 100, 200 and 300 are 0, 1 and 2.
-        assertEquals(3, data.h5600?.hourlyKcal?.get(18))
+        // Energy slots are kcal x 128, summed before rounding: 600 / 128 = 4.7 is 5 (each cut to whole kcal gave 3).
+        assertEquals(5, data.h5600?.hourlyKcal?.get(18))
+    }
+
+    /** Made-up day: 200 slots of 1000 (7.8 kcal each) since 01:43; the watch's day total is 200000 / 128 = 1562.5 kcal. */
+    @Test
+    fun theHoursAddUpToTheWatchsDayTotal() {
+        val energy = frame(0x51, List(200) { record(1000, 0) })
+        val head = header(steps = 0, energy = 1563)
+        val data = H5600HealthDecoder.decode(notifications(head, energy), mapOf(0x51 to 200 * 4 + 5), zone)!!
+        val hours = data.h5600!!.hourlyKcal
+        // Cutting each slot to 7 kcal gave 1400, 10 % low; the fractions kept give the watch's total.
+        assertEquals(1563, hours.filterNotNull().sum())
+        // A full hour is 12 slots, 93.75 kcal: 93 or 94, never the 84 of cut slots.
+        (2..17).forEach { assertTrue("hour $it: ${hours[it]}", hours[it] in 93..94) }
+        assertNull(hours[0])
+        assertNull(hours[19])
     }
 
     /** Hour 23 had 179 steps before 18:00: yesterday's late slots must not count as today's. */
