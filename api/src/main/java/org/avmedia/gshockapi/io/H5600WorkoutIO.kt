@@ -22,6 +22,10 @@ object H5600WorkoutIO {
         get() = reader.sink
         set(value) { reader.sink = value }
 
+    var hourlyHold: () -> String?
+        get() = reader.hourlyHold
+        set(value) { reader.hourlyHold = value }
+
     val workouts: SharedFlow<WorkoutSession> get() = reader.workouts
     val status: StateFlow<String?> get() = reader.status
     val lastError: String? get() = reader.lastError

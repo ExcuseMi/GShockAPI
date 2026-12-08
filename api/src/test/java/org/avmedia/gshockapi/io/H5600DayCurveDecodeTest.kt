@@ -103,6 +103,10 @@ class H5600DayCurveDecodeTest {
         assertEquals(false, WorkoutReadTrigger.shouldDownload(null, 1_000, 1_000 + hour - 1))
         assertTrue(WorkoutReadTrigger.shouldDownload(0, 1_000, 1_000 + hour))
         assertTrue(WorkoutReadTrigger.shouldDownload(0, 5_000, 1_000))
+        // Held back by the app: only flagged workouts.
+        assertEquals(false, WorkoutReadTrigger.shouldDownload(0, 1_000, 1_000 + hour, hourly = false))
+        assertEquals(false, WorkoutReadTrigger.shouldDownload(null, null, 1_000, hourly = false))
+        assertTrue(WorkoutReadTrigger.shouldDownload(1, 1_000, 1_001, hourly = false))
     }
 
     @Test

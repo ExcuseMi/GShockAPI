@@ -232,6 +232,14 @@ class WatchApi internal constructor(private val link: WatchLink) {
         workoutSink = { session -> sink(watchId(), session) }
     }
 
+    /**
+     * Holds back this watch's hourly workout look after a LifeLog read while [reason] (given this watch's address, else
+     * its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
+     */
+    fun holdHourlyWorkoutCheck(reason: (watch: String) -> String?) {
+        link.transfers.workouts.hourlyHold = { reason(watchId()) }
+    }
+
     /** This watch's address, else its link's key. */
     private fun watchId(): String = link.watchInfo.address.ifEmpty { link.key }
 

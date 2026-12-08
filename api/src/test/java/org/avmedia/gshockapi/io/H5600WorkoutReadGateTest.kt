@@ -55,7 +55,28 @@ class H5600WorkoutReadGateTest {
         H5600WorkoutIO.watch = { org.avmedia.gshockapi.WatchInfo.getAddress() }
         H5600WorkoutIO.setupWaitMs = ConnectionSetup.SETUP_WAIT_MS
         H5600WorkoutIO.resetBackoff()
+        H5600WorkoutIO.hourlyHold = { null }
         singleSetup.reset()
+    }
+
+    /** At night the app holds the hourly look back: a LifeLog read without flagged workouts starts no workout read, one line says so. */
+    @Test fun theHourlyLookWaitsWhileTheAppHoldsItButFlaggedWorkoutsAreRead() = runBlocking {
+        H5600WorkoutIO.watch = { "CC:CC:CC:CC:CC:03" }
+        H5600WorkoutIO.hourlyHold = { "quiet night" }
+        // The flagged read below ends at once without 47 01, so nothing runs on into the next test.
+        H5600WorkoutIO.setupWaitMs = 50L
+        val noFlag = byteArrayOf(0x28, 6, 0x17, 0, 0, 0xFA.toByte(), 0, 0, 4, 0)
+        val before = TestLog.recentEvents().size
+        H5600WorkoutIO.afterRead(noFlag, now)
+        H5600WorkoutIO.afterRead(noFlag, now + 60_000)
+        delay(200)
+        val lines = TestLog.recentEvents().drop(before)
+        assertEquals(lines.toString(), 1, lines.count { it.contains("hourly check held back (quiet night, index 6 is 0)") })
+        assertTrue(lines.toString(), lines.none { it.contains("Workout read asked") })
+        val flagged = noFlag.copyOf().also { it[WorkoutReadTrigger.FLAG_POSITION] = 1 }
+        H5600WorkoutIO.afterRead(flagged, now + 120_000)
+        delay(400)
+        assertTrue(TestLog.recentEvents().drop(before).any { it.contains("Workout read after the LifeLog read: 0x28 index 6 is 1") })
     }
 
     @Test fun noWorkoutRequestBeforeTheWatchSentItsSetupDone() = runBlocking {

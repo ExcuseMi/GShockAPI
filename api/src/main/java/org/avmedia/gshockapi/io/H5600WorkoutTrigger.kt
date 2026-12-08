@@ -17,7 +17,14 @@ object WorkoutReadTrigger {
     /** The watch holds workouts the app has not fetched. */
     fun waiting(flag: Int?): Boolean = flag == 1 || flag == 2
 
-    /** [flag] = `0x28` index 6 (null when unknown), [lastCheckMs] = end of the last finished download (null = none yet). */
-    fun shouldDownload(flag: Int?, lastCheckMs: Long?, nowMs: Long): Boolean =
-        waiting(flag) || lastCheckMs == null || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
+    /**
+     * [flag] = `0x28` index 6 (null when unknown), [lastCheckMs] = end of the last finished download (null = none yet).
+     * [hourly] false: only flagged workouts are read, the hourly look waits (the app holds it back).
+     */
+    fun shouldDownload(flag: Int?, lastCheckMs: Long?, nowMs: Long, hourly: Boolean = true): Boolean =
+        waiting(flag) || (hourly && hourlyDue(lastCheckMs, nowMs))
+
+    /** The hourly look without a flag is due. */
+    fun hourlyDue(lastCheckMs: Long?, nowMs: Long): Boolean =
+        lastCheckMs == null || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
 }

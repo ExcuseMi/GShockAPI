@@ -116,6 +116,15 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     /** Per watch: the end of its last download that finished. */
     private val lastCheck = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /**
+     * Why the hourly look after a LifeLog read is held back now (the app's words for the log); null: it may run. Set by
+     * the app; workouts the watch flags (`0x28` index 6) are read anyway.
+     */
+    @Volatile var hourlyHold: () -> String? = { null }
+
+    /** Per watch: the hold already logged, so a held look is one line until it changes. */
+    private val heldSaid = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** End of the connected watch's last download that finished (with or without workouts); null until one did. */
     val lastCheckMs: Long?
         get() = lastCheck[watch()]
@@ -124,6 +133,12 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     fun afterRead(condition: ByteArray?, nowMs: Long = System.currentTimeMillis()) {
         if (sink == null) return
         val flag = WorkoutReadTrigger.flagOf(condition)
+        val held = if (WorkoutReadTrigger.waiting(flag)) null else runCatching { hourlyHold() }.getOrNull()
+        if (held != null && WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs)) {
+            if (heldSaid.put(watch(), held) != held) log("Workout read after the LifeLog read: hourly check held back ($held, index 6 is $flag)")
+            return
+        }
+        if (held == null) heldSaid.remove(watch())
         if (!WorkoutReadTrigger.shouldDownload(flag, lastCheckMs, nowMs)) return
         log("Workout read after the LifeLog read: " + if (WorkoutReadTrigger.waiting(flag)) "0x28 index 6 is $flag" else "hourly check (index 6 is $flag)")
         scope.launch { download() }
