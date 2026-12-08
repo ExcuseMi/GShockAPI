@@ -113,9 +113,9 @@ object DisconnectReason {
     fun line(status: Int, intervalMs: Double?, latency: Int?, timeoutUnits: Int?, afterTransferMs: Long? = null): String {
         val link =
             if (intervalMs == null) "no link interval reported"
-            else "link interval %.0f ms".format(intervalMs) +
+            else "link interval %.0f ms".format(java.util.Locale.ROOT, intervalMs) +
                 (if (latency == null) "" else ", latency $latency") +
-                (if (timeoutUnits == null) "" else ", timeout %.0f s".format(timeoutUnits / 100.0))
+                (if (timeoutUnits == null) "" else ", timeout %.0f s".format(java.util.Locale.ROOT, timeoutUnits / 100.0))
         val why = if (afterTransferMs != null) "status 0x%02X, the watch ended the link after the transfer, as it does (%d s after it)".format(status, afterTransferMs / 1000) else text(status)
         return "Link ended: $why; $link"
     }

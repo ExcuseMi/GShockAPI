@@ -190,7 +190,7 @@ private class GShockManagerImpl(
                 val ms = interval * INTERVAL_UNIT_MS
                 if (ms != intervalMs || latency != latencyEvents || timeout != timeoutUnits) {
                     org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-                        "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(ms, latency, timeout / 100.0),
+                        "Link interval: %.0f ms (latency %d, timeout %.0f s)".format(java.util.Locale.ROOT, ms, latency, timeout / 100.0),
                     )
                 }
                 val now = System.currentTimeMillis()

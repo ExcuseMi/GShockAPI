@@ -602,7 +602,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         "warnings=${decoded.warnings.size}",
             )
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-                "LifeLog read done: steps ${decoded.currentDaySteps} in %.1f s".format((System.currentTimeMillis() - requestStartedMs) / 1000.0),
+                "LifeLog read done: steps ${decoded.currentDaySteps} in %.1f s".format(java.util.Locale.ROOT, (System.currentTimeMillis() - requestStartedMs) / 1000.0),
             )
             logSections(decoded, snapshot.second, transfer.watchCondition)
             // Workouts read before START are not read a second time after the LifeLog.

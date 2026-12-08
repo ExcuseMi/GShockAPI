@@ -29,7 +29,7 @@ class TransferLinkSpeed internal constructor(
         log("Link at the $what: " + text(now) + if (latency == null) "" else ", latency $latency")
     }
 
-    private fun text(ms: Double?): String = if (ms == null) "interval unknown" else "%.0f ms".format(ms)
+    private fun text(ms: Double?): String = if (ms == null) "interval unknown" else "%.0f ms".format(java.util.Locale.ROOT, ms)
 
     companion object {
         /** At or below this the link counts as short: the watch's own short interval is 30 ms, the phone's "balanced" up to 50 ms. */
