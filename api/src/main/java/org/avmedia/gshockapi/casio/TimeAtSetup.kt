@@ -8,4 +8,10 @@ package org.avmedia.gshockapi.casio
  */
 object TimeAtSetup {
     @Volatile var decide: (watch: String, kind: Int?) -> Boolean = { _, _ -> true }
+
+    /**
+     * Whether the time goes when the watch `watch` asks for it itself (`39 02`, kinds 13 and 14), so every time write
+     * of the setup passes the app's own check (its log line, its night rule). Default: always, as before.
+     */
+    @Volatile var watchAsks: (watch: String) -> Boolean = { true }
 }

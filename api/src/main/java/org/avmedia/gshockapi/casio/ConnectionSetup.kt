@@ -76,6 +76,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** Whether the end of a setup without the `0x39` exchange writes the time ([org.avmedia.gshockapi.casio.TimeAtSetup.decide] with this link's key). */
     @Volatile var timeAtSetup: (kind: Int?) -> Boolean = { true }
 
+    /** Whether the time goes when the watch asks itself (`39 02`): [org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks] with this link's key. */
+    @Volatile var timeWhenAsked: () -> Boolean = { true }
+
     /** Run at every [reset]: what else the link's owner forgets with the setup (the single-watch button answer). */
     @Volatile var onReset: () -> Unit = {}
 
@@ -330,7 +333,11 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         ConnectionKeepAlive.log("39 %02X received".format(value))
         when (value) {
             0 -> if (timeChangeAllowed()) answer(3) else answer(5)
-            2 -> timeUpdate().also { step = Step.DONE }
+            2 -> {
+                if (runCatching { timeWhenAsked() }.getOrDefault(true)) timeUpdate()
+                else ConnectionKeepAlive.log("39 02: time not written (held by the app)")
+                step = Step.DONE
+            }
             4 -> answer(4) // time zone, DST and home city are taken as equal: nothing to do
             5 -> ConnectionKeepAlive.log("39 05: the watch aborted (ignored)")
             else -> ConnectionKeepAlive.log("39 %02X: not handled".format(value))

@@ -207,6 +207,7 @@ class WatchLink internal constructor(
         connection.setup.onReset = { button.forgetAnswer() }
         // Whether the end of the setup writes the time: the app's choice for this watch and kind.
         connection.setup.timeAtSetup = { kind -> org.avmedia.gshockapi.casio.TimeAtSetup.decide(key, kind) }
+        connection.setup.timeWhenAsked = { org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks(key) }
         // The end of the setup writes this watch's own time and DST values.
         connection.setup.timeWriter = {
             // This link's own time code, for every model.
