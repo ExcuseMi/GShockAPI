@@ -2,7 +2,7 @@ package org.avmedia.gshockapi.io
 
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -13,7 +13,7 @@ import org.junit.Test
  * built by hand. Expected values are worked out from the byte layout by hand, not from the decoder.
  */
 class H5600DayCurveDecodeTest {
-    private val zone = ZoneId.of("Europe/Brussels")
+    private val zone = ZoneOffset.ofHours(1)
 
     private fun le16(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte())
     private fun le32(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
@@ -21,8 +21,8 @@ class H5600DayCurveDecodeTest {
 
     private fun frame(tag: Int, body: ByteArray) = byteArrayOf(tag.toByte()) + le32(body.size + 5) + body
 
-    /** 2026-11-23 08:09 UTC (09:09 in Brussels): an odd minute, so the first slot starts at 08:08. */
-    private fun header() = byteArrayOf(0x00, 0x0F, 0x00, 0x00, 0x00, 26, 11, 23, 8, 9) + le32(0) + le16(100) + byteArrayOf(0, 0) + le16(50)
+    /** 2025-03-14 08:09 UTC (09:09 at UTC+1): an odd minute, so the first slot starts at 08:08. */
+    private fun header() = byteArrayOf(0x00, 0x0F, 0x00, 0x00, 0x00, 25, 3, 14, 8, 9) + le32(0) + le16(100) + byteArrayOf(0, 0) + le16(50)
 
     private fun notifications(vararg blocks: ByteArray): List<ByteArray> =
         blocks.flatMap { block ->
@@ -37,7 +37,7 @@ class H5600DayCurveDecodeTest {
         val data = H5600HealthDecoder.decode(notifications(header(), f), mapOf(0x52 to f.size), zone)!!
         val slots = data.h5600!!.heartRateSlots
         // records 0..3 start at 09:08, 09:06, 09:04, 09:02 local; the no-data record (09:06) is left out
-        assertEquals(listOf(LocalDateTime.of(2026, 11, 23, 9, 2), LocalDateTime.of(2026, 11, 23, 9, 4), LocalDateTime.of(2026, 11, 23, 9, 8)), slots.map { it.time })
+        assertEquals(listOf(LocalDateTime.of(2025, 3, 14, 9, 2), LocalDateTime.of(2025, 3, 14, 9, 4), LocalDateTime.of(2025, 3, 14, 9, 8)), slots.map { it.time })
         assertEquals(listOf(90, 80, 70), slots.map { it.bpm })
     }
 
@@ -64,12 +64,12 @@ class H5600DayCurveDecodeTest {
     @Test
     fun theCardioGroupOfTheCurrentValuesIsTodaysCardioLoad() {
         val body = currentValues(f32(1.25f) + byteArrayOf(2) + le16(340) + le16(410))
-        val c = H5600CurrentValues.cardio(body, LocalDate.of(2026, 11, 23))!!
+        val c = H5600CurrentValues.cardio(body, LocalDate.of(2025, 3, 14))!!
         assertEquals(1.25f, c.loadRatio!!, 1e-6f)
         assertEquals(2, c.feedback)
         assertEquals(340, c.strain)
         assertEquals(410, c.tolerance)
-        assertEquals(LocalDate.of(2026, 11, 23), c.date)
+        assertEquals(LocalDate.of(2025, 3, 14), c.date)
         // the walk lands the heart rate group where the decoder reads the day's heart rate (body offset 88)
         assertEquals(88, H5600CurrentValues.groups(body)[0x5E])
     }
@@ -77,10 +77,10 @@ class H5600DayCurveDecodeTest {
     @Test
     fun aCardioGroupWithoutValuesOrWithoutTheGroupIsNull() {
         val none = f32(Float.fromBits(0xFFFFFFFE.toInt())) + byteArrayOf(0xFE.toByte()) + le16(0xFFFE) + le16(0xFFFE)
-        assertNull(H5600CurrentValues.cardio(currentValues(none), LocalDate.of(2026, 11, 23)))
-        assertNull(H5600CurrentValues.cardio(byteArrayOf(0x60, 0, 0, 0, 0), LocalDate.of(2026, 11, 23)))
-        assertNull(H5600CurrentValues.cardio(null, LocalDate.of(2026, 11, 23)))
-        assertNull(H5600CurrentValues.cardio(byteArrayOf(0x5B, 1, 2), LocalDate.of(2026, 11, 23)))
+        assertNull(H5600CurrentValues.cardio(currentValues(none), LocalDate.of(2025, 3, 14)))
+        assertNull(H5600CurrentValues.cardio(byteArrayOf(0x60, 0, 0, 0, 0), LocalDate.of(2025, 3, 14)))
+        assertNull(H5600CurrentValues.cardio(null, LocalDate.of(2025, 3, 14)))
+        assertNull(H5600CurrentValues.cardio(byteArrayOf(0x5B, 1, 2), LocalDate.of(2025, 3, 14)))
     }
 
     @Test
@@ -89,7 +89,7 @@ class H5600DayCurveDecodeTest {
         val data = H5600HealthDecoder.decode(notifications(header(), cv), mapOf(0x65 to cv.size), zone)!!
         val now = data.h5600!!.body!!.cardioNow!!
         assertEquals(0.8f, now.loadRatio!!, 1e-6f)
-        assertEquals(LocalDate.of(2026, 11, 23), now.date)
+        assertEquals(LocalDate.of(2025, 3, 14), now.date)
         assertEquals(150, data.h5600!!.heartRate!!.maxBpm)
     }
 

@@ -117,7 +117,7 @@ class LifeLogWorkoutsFirstTest {
         watch to TestLog.recentEvents()
     }
 
-    @Test fun theFlagIsReadFromTheOwnersFrames() {
+    @Test fun theFlagIsReadFromTheWatchConditionAnswers() {
         assertEquals(0, WorkoutReadTrigger.flagOf(NO_WORKOUT))
         assertEquals(1, WorkoutReadTrigger.flagOf(WORKOUT_WAITING))
         assertEquals(1, WorkoutReadTrigger.flagOf(WORKOUT_WAITING_LATER))

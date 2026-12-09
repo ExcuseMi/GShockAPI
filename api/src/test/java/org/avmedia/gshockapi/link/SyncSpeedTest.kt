@@ -24,7 +24,7 @@ import org.junit.rules.Timeout
 /**
  * A sync on a link that costs what the watch's connection interval costs: each request waits for the next connection event
  * and its answer for one more. The fake reports the interval in real ms (390 ms long, 15 ms short, 100 ms power saving)
- * and runs ten times faster. The sync is the burst the owner's phone logged at a connection: four readers at once, with
+ * and runs ten times faster. The sync is the burst a phone logged at a connection: four readers at once, with
  * 0x13, 0x50, 0x15, 0x16, 0x41, 0x4F and 0x51 asked for more than once.
  */
 class SyncSpeedTest {
