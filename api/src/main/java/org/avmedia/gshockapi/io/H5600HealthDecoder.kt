@@ -6,6 +6,7 @@ import org.avmedia.gshockapi.model.ActivityPeriod
 import org.avmedia.gshockapi.model.ActivitySeconds
 import org.avmedia.gshockapi.model.ClosedDay
 import org.avmedia.gshockapi.model.DailySummary
+import org.avmedia.gshockapi.model.DatedHour
 import org.avmedia.gshockapi.model.H5600HealthData
 import org.avmedia.gshockapi.model.HeartRateSamples
 import org.avmedia.gshockapi.model.HeartRateSummary
@@ -172,23 +173,35 @@ object H5600HealthDecoder {
         val hourly = arrayOfNulls<Int>(HOURS)
         val intervals = mutableListOf<ActivityPeriod>()
 
-        fun slotHour(index: Int): Int? {
-            val slotTime = utcTime.minusMinutes(SLOT_MINUTES * index).atZoneSameInstant(zone).toLocalDateTime()
-            // Only the slots of the read's own day go into its hours: yesterday's 23:00 slot is not today's hour 23.
-            return slotTime.hour.takeIf { slotTime.toLocalDate() == localTime.toLocalDate() }
-        }
+        fun slotTime(index: Int): LocalDateTime = utcTime.minusMinutes(SLOT_MINUTES * index).atZoneSameInstant(zone).toLocalDateTime()
+        // Only the slots of the read's own day go into its hours: yesterday's 23:00 slot is not today's hour 23. The
+        // slots of earlier days (the first read after midnight) go into [H5600HealthData.earlierHours] by their date.
+        val earlierSteps = sortedMapOf<java.time.LocalDate, Array<Int?>>()
+        val earlierRaw = sortedMapOf<java.time.LocalDate, Array<Long?>>()
         // Steps and energy are separate sections: a read that brought only one of them still has its slots.
         stepRecords.forEachIndexed { index, (slotSteps, _) ->
             if (slotSteps > MAX_SLOT_VALUE) return@forEachIndexed
-            slotHour(index)?.let { hourly[it] = (hourly[it] ?: 0) + slotSteps }
+            val t = slotTime(index)
+            val hours = if (t.toLocalDate() == localTime.toLocalDate()) hourly else earlierSteps.getOrPut(t.toLocalDate()) { arrayOfNulls(HOURS) }
+            hours[t.hour] = (hours[t.hour] ?: 0) + slotSteps
             intervals += ActivityPeriod(index = index, steps = slotSteps, intensity = IntArray(0))
         }
         val hourlyRaw = arrayOfNulls<Long>(HOURS)
         energyRecords.forEachIndexed { index, (raw, _) ->
             if (raw > MAX_SLOT_VALUE) return@forEachIndexed
-            slotHour(index)?.let { hourlyRaw[it] = (hourlyRaw[it] ?: 0L) + raw }
+            val t = slotTime(index)
+            val hours = if (t.toLocalDate() == localTime.toLocalDate()) hourlyRaw else earlierRaw.getOrPut(t.toLocalDate()) { arrayOfNulls(HOURS) }
+            hours[t.hour] = (hours[t.hour] ?: 0L) + raw
         }
         val hourlyKcal = kcalOfHours(hourlyRaw)
+        val earlierKcal = earlierRaw.mapValues { (_, raw) -> kcalOfHours(raw) }
+        val earlierHours = (earlierSteps.keys + earlierRaw.keys).toSortedSet().flatMap { date ->
+            (0 until HOURS).mapNotNull { h ->
+                val s = earlierSteps[date]?.get(h)
+                val k = earlierKcal[date]?.get(h)
+                if (s == null && k == null) null else DatedHour(date, h, steps = s, kcal = k)
+            }
+        }
         if (stepRecords.size < MIN_SLOTS_FOR_FULL_DAY) warnings += "only recent slots were transferred; hourly values are partial"
 
         val currentStats = frameBody(stream, spans, TAG_CURRENT_STATS)
@@ -234,6 +247,7 @@ object H5600HealthDecoder {
                 },
                 closedDays = closed,
                 hourlyKcal = hourlyKcal.toList(),
+                earlierHours = earlierHours,
                 stepGoal = stepGoal,
                 lifeLogPending = WatchCondition.lifeLogWaiting(watchCondition),
                 activityLogPending = WatchCondition.activityWaiting(watchCondition),

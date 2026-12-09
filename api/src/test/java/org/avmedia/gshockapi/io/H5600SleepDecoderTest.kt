@@ -164,6 +164,25 @@ class H5600SleepDecoderTest {
         )
     }
 
+    /**
+     * Two nights without a read in between: two 0x5A records and two 0x53 records. Before, only the newest timeline was
+     * kept and the older night was stored with its totals only.
+     */
+    @Test
+    fun everyNightOfTheReadKeepsItsOwnTimeline() {
+        val older = fullNight()
+        older[2] = bcd(20)
+        val olderStages = stageRecord()
+        olderStages[2] = bcd(20)
+        val data = H5600SleepDecoder.decode(olderStages + stageRecord(), older + fullNight())
+        val byNight = data.stagesByNight
+        assertEquals(setOf(LocalDate.of(2026, 11, 21), LocalDate.of(2026, 11, 22)), byNight.keys)
+        assertEquals(LocalDateTime.of(2026, 11, 20, 23, 10), byNight[LocalDate.of(2026, 11, 21)]!!.first().time)
+        assertEquals(LocalDateTime.of(2026, 11, 21, 23, 10), byNight[LocalDate.of(2026, 11, 22)]!!.first().time)
+        // The newest one is still the transfer's timeline.
+        assertEquals(LocalDateTime.of(2026, 11, 21, 23, 10), data.stagesStart)
+    }
+
     @Test
     fun anEmptyTimelineHasNoStages() {
         val empty = ByteArray(2016)
