@@ -107,7 +107,7 @@ class WorldCityWriteTest {
         assertTrue(r.toString(), r is DriverResult.Ok)
         assertEquals(1, gbx.locked)
         assertEquals(listOf(
-            // The DST transaction around the writes, as the Casio app does.
+            // The DST transaction around the writes, as the watch expects.
             "21 00 01",
             // Only the world clock's flags and number change; the home clock's stay as the watch has them.
             "1D 00 01 02 02 D6 76 CA 00 FF FF FF FF FF FF",

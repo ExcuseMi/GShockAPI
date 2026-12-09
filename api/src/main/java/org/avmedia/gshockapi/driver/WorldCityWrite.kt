@@ -225,7 +225,7 @@ object WorldCityWrite {
     private val NOT_CHECKED = setOf("h5600")
 
     /**
-     * The city table a world city of [file]'s family is placed with: the 315 cities of the Casio app ([CasioCities]) on
+     * The city table a world city of [file]'s family is placed with: the watch's own 315-city numbering ([CasioCities]) on
      * the H5600 family, the 51 of [WorldCityFrames.TABLE] on the others.
      */
     fun table(file: DataFile): List<WorldCityFrames.TableCity> = if (file.family == "h5600") CasioCities.ALL else WorldCityFrames.TABLE
@@ -255,9 +255,9 @@ object WorldCityWrite {
         (Drivers.driverFor(advertisedName) as? DataDriver)?.let { slots(it.file, advertisedName) } ?: 0
 
     /**
-     * Families whose watch answers `1E` reads in turn and takes the world city as the Casio app writes it (CityReaderWriter,
+     * Families whose watch answers `1E` reads in turn and takes the world city in one transaction (
      * one world clock): the H5600 family. Its `1E` read ignores the clock asked for: it answers clock 0, clock 1, then a
-     * refusal (`FF 81 1E`), and again from clock 0. The Casio app reads `1E` with no clock at all, twice after its `1D`
+     * refusal (`FF 81 1E`), and again from clock 0. A `1E` read with no clock at all is answered in the same turn, after the `1D`
      * write. Its write is wrapped in the DST transaction (`21 00 01` before, `21 01 01` after), and `1E 00` is written
      * back as read before `1E 01`.
      */

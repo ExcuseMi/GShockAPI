@@ -8,7 +8,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The 315 cities of the Casio app (casio_cities.tsv) and how the H5600 family places a world city with them. */
+/** The watch's 315-city numbering (casio_cities.tsv) and how the H5600 family places a world city with them. */
 class CasioCitiesTest {
     private val winter = Instant.parse("2026-01-15T12:00:00Z")
     private val summer = Instant.parse("2026-07-15T12:00:00Z")
@@ -19,8 +19,8 @@ class CasioCitiesTest {
         WorldCityFrames.place(WorldCity(1, name, zone, number), at, all)!!
 
     /**
-     * Cities whose Casio row and the phone's zone rules do not agree now: Morocco (Casio: UTC+0 with a Ramadan rule; the
-     * zone: UTC+1 the whole year), and Vancouver and Edmonton (Casio: summer time all year from 2026). They go as a
+     * Cities whose Casio row and the phone's zone rules do not agree now: Morocco (table: UTC+0 with a Ramadan rule; the
+     * zone: UTC+1 the whole year), and Vancouver and Edmonton (table: summer time all year from 2026). They go as a
      * custom city until the phone's rules say the same.
      */
     private val DIFFERS = setOf("CASABLANCA", "RABAT", "VANCOUVER", "EDMONTON")
@@ -46,7 +46,7 @@ class CasioCitiesTest {
     @Test fun theOld51CitiesHaveTheSameNumbersAndBytes() {
         for (t in WorldCityFrames.TABLE) {
             val c = CasioCities.byNumber(t.number)!!
-            // Tehran and Asuncion no longer have summer time (Asuncion is UTC-3 now); the Casio app has them so.
+            // Tehran and Asuncion no longer have summer time (Asuncion is UTC-3 now); the watch's table still has them.
             if (t.name in setOf("TEHRAN", "ASUNCION")) continue
             assertEquals(t.name, t.offset, c.offset)
             assertEquals(t.name, t.rule, c.rule)
