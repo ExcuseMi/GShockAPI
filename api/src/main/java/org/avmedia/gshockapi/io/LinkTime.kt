@@ -6,6 +6,7 @@ import androidx.annotation.RequiresApi
 import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.casio.CasioConstants
 import org.avmedia.gshockapi.casio.CasioTimeZoneHelper
+import org.avmedia.gshockapi.casio.ConnectionKeepAlive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -250,10 +251,35 @@ class LinkTime internal constructor(private val link: WatchLink) {
     suspend fun writeDSTForWorldCities() {
         val z = zone.casioZone
         for (i in 0 until minOf(link.watchInfo.info.worldCitiesCount, CITIES)) {
-            val value = syncRead(dstForWorldCities, "1e0$i")
+            val value = dstSettingRead(i)
             write(if (i == 0) DstForWorldCitiesIOFunctional.setDST(value, z) else value)
             Timber.i("writeDSTForWorldCities: $i")
         }
+    }
+
+    /**
+     * The `1E` answer of clock [i]. The H5600 family answers `1E` reads in turn (clock 0, clock 1, then a refusal),
+     * whichever clock was asked: an answer of another clock or the refusal is asked again, at most [DST_SETTING_TRIES]
+     * times, so clock 0's home DST never lands on another clock's frame.
+     */
+    private suspend fun dstSettingRead(i: Int): String {
+        val key = "1e0$i"
+        var last: TimeSyncFailed? = null
+        repeat(DST_SETTING_TRIES) {
+            val value = try {
+                syncRead(dstForWorldCities, key)
+            } catch (e: TimeSyncFailed) {
+                last = e
+                link.cache.remove(key)
+                ConnectionKeepAlive.log("time update: ${key.uppercase()} refused or not answered, asked again (the watch may answer 1E in turn)")
+                return@repeat
+            }
+            val clock = runCatching { Utils.toIntArray(value).getOrNull(1) }.getOrNull()
+            if (clock == i) return value
+            link.cache.remove(key)
+            ConnectionKeepAlive.log("time update: ${key.uppercase()} answered with clock $clock (the watch answers 1E in turn), asked again")
+        }
+        throw last ?: TimeSyncFailed("read ${key.uppercase()}: the watch did not answer clock $i")
     }
 
     suspend fun writeWorldCities() {
@@ -281,5 +307,8 @@ class LinkTime internal constructor(private val link: WatchLink) {
     private companion object {
         /** The watch has six clocks: the home clock and five world clocks. */
         const val CITIES = 6
+
+        /** Reads of a `1E` clock before the sync gives up: two clocks and the refusal that ends a round. */
+        const val DST_SETTING_TRIES = 3
     }
 }

@@ -255,6 +255,18 @@ object WorldCityWrite {
         (Drivers.driverFor(advertisedName) as? DataDriver)?.let { slots(it.file, advertisedName) } ?: 0
 
     /**
+     * Families whose watch answers `1E` reads in turn and takes the world city as the Casio app writes it (CityReaderWriter,
+     * one world clock): the H5600 family. Its `1E` read ignores the clock asked for: it answers clock 0, clock 1, then a
+     * refusal (`FF 81 1E`), and again from clock 0. The Casio app reads `1E` with no clock at all, twice after its `1D`
+     * write. Its write is wrapped in the DST transaction (`21 00 01` before, `21 01 01` after), and `1E 00` is written
+     * back as read before `1E 01`.
+     */
+    private val IN_TURN = setOf("h5600")
+
+    /** Reads of a register answered in turn before giving up: two clocks and the refusal that ends a round. */
+    private const val TURN_TRIES = 3
+
+    /**
      * Writes [cities] on [conn]: per city its `1D` (read, change its clock's bytes, write), `1E` and `1F`, each skipped
      * when the watch has it already, then every written frame read back. Ok when the watch kept them all; Failed when one
      * read, write or read-back did not; Unconfirmed when a read-back did not answer.
@@ -268,21 +280,58 @@ object WorldCityWrite {
         if (cities.map { it.slot }.toSet().size != cities.size) return DriverResult.Failed(id, "one city per slot")
         val table = table(file)
         val placed = cities.associate { c -> c.slot to (WorldCityFrames.place(c, now, table) ?: return DriverResult.Failed(id, "no time zone ${c.zone} or no name")) }
+        val inTurn = file.family in IN_TURN
         return conn.withTimeFrames {
-            val session = file.family == "gmw" && GmwB5000.clockEditSession
-            if (session && !conn.writeFrame(GmwFrames.SESSION_BEGIN)) return@withTimeFrames DriverResult.Failed(id, "the clock edit session did not start")
-            try {
-                sequence(conn, placed, log)
+            val session = inTurn || (file.family == "gmw" && GmwB5000.clockEditSession)
+            if (session) {
+                if (!conn.writeFrame(GmwFrames.SESSION_BEGIN)) return@withTimeFrames DriverResult.Failed(id, "the DST transaction did not start")
+                log("World cities: DST transaction started: ${hex(GmwFrames.SESSION_BEGIN)}")
+            }
+            val written = try {
+                writeAll(conn, placed, inTurn, log)
             } finally {
-                if (session) conn.writeFrame(GmwFrames.SESSION_END)
+                if (session) {
+                    val ended = conn.writeFrame(GmwFrames.SESSION_END)
+                    log("World cities: DST transaction end ${hex(GmwFrames.SESSION_END)} " + if (ended) "written" else "not confirmed")
+                }
+            }
+            when (written) {
+                is Written.Failed -> DriverResult.Failed(id, written.reason)
+                is Written.Frames -> readBack(conn, written.frames, placed.size, inTurn, log)
             }
         }
     }
 
     private fun hex(b: ByteArray) = b.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
 
-    private suspend fun sequence(conn: WatchConnection, placed: Map<Int, WorldCityFrames.Placed>, log: (String) -> Unit): DriverResult<Unit> {
-        val id = Keys.WORLD_CITY_SET.id
+    private sealed interface Written {
+        data class Frames(val frames: List<Pair<ByteArray, ByteArray>>) : Written
+        data class Failed(val reason: String) : Written
+    }
+
+    private fun clockOf(frame: ByteArray): Int? = frame.getOrNull(1)?.toInt()?.and(0xFF)
+
+    private fun isDstSetting(frame: ByteArray) = (frame[0].toInt() and 0xFF) == WorldCityFrames.DST_SETTING
+
+    /**
+     * The answer to [request] for its clock. In turn ([inTurn], `1E` only): read up to [TURN_TRIES] times until that
+     * clock's answer comes; other clocks and the refusal that ends a round are skipped.
+     */
+    private suspend fun readClock(conn: WatchConnection, request: ByteArray, inTurn: Boolean, log: (String) -> Unit): ByteArray? {
+        if (!inTurn || !isDstSetting(request)) return conn.readFrame(request)
+        val clock = clockOf(request)
+        repeat(TURN_TRIES) {
+            val read = conn.readFrameInTurn(request)
+            when {
+                read == null -> log("World cities: ${hex(request)} refused or not answered (the end of the watch's round), asked again")
+                clockOf(read) == clock -> return read
+                else -> log("World cities: ${hex(request)} answered with clock ${clockOf(read)} (the watch answers in turn), asked again")
+            }
+        }
+        return null
+    }
+
+    private suspend fun writeAll(conn: WatchConnection, placed: Map<Int, WorldCityFrames.Placed>, inTurn: Boolean, log: (String) -> Unit): Written {
         val written = mutableListOf<Pair<ByteArray, ByteArray>>()
 
         suspend fun put(request: ByteArray, frame: ByteArray, what: String): String? {
@@ -295,11 +344,18 @@ object WorldCityWrite {
         // 1D: one frame per pair of clocks, both of a pair changed in one write.
         for ((pair, clocks) in placed.keys.sorted().groupBy { it / 2 }) {
             val request = WorldCityFrames.dstRequest(pair * 2)
-            val read = conn.readFrame(request) ?: return DriverResult.Failed(id, "no answer to ${hex(request)}")
+            val read = conn.readFrame(request) ?: return Written.Failed("no answer to ${hex(request)}")
             var frame = read
-            for (c in clocks) frame = WorldCityFrames.dstState(frame, c, placed.getValue(c)) ?: return DriverResult.Failed(id, "an unknown answer to ${hex(request)}: ${hex(read)}")
+            for (c in clocks) frame = WorldCityFrames.dstState(frame, c, placed.getValue(c)) ?: return Written.Failed("an unknown answer to ${hex(request)}: ${hex(read)}")
             if (WorldCityFrames.sameDstState(read, frame)) log("World cities: DST state of clocks ${pair * 2}-${pair * 2 + 1} already as wanted")
-            else put(request, frame, "DST state of clocks ${pair * 2}-${pair * 2 + 1}")?.let { return DriverResult.Failed(id, it) }
+            else put(request, frame, "DST state of clocks ${pair * 2}-${pair * 2 + 1}")?.let { return Written.Failed(it) }
+        }
+        // In turn: the home clock's 1E written back as read before the world clock's, in the watch's own order.
+        if (inTurn) {
+            val request = WorldCityFrames.settingRequest(0)
+            val home = readClock(conn, request, true, log) ?: return Written.Failed("no answer to ${hex(request)}")
+            if (!conn.writeFrame(home)) return Written.Failed("the watch did not confirm DST setting of clock 0")
+            log("World cities: DST setting of clock 0 written back as read: ${hex(home)}")
         }
         for ((clock, p) in placed.toSortedMap()) {
             log("World cities: clock $clock ${p.name}: " + (p.table?.let { "the watch's city %s (%04X), rule %02X".format(it.name, p.number, p.rule) } ?: "custom city, DST ${if (p.flags and WorldCityFrames.DST_ON != 0) "on" else "off"}, not switched by the watch"))
@@ -307,21 +363,27 @@ object WorldCityWrite {
                 Triple(WorldCityFrames.settingRequest(clock), WorldCityFrames.dstSetting(clock, p), "DST setting of clock $clock"),
                 Triple(WorldCityFrames.nameRequest(clock), WorldCityFrames.cityName(clock, p), "name of clock $clock"),
             )) {
-                val read = conn.readFrame(request) ?: return DriverResult.Failed(id, "no answer to ${hex(request)}")
+                val read = readClock(conn, request, inTurn, log) ?: return Written.Failed("no answer to ${hex(request)}")
                 if (read.contentEquals(frame)) log("World cities: $what already as wanted")
-                else put(request, frame, what)?.let { return DriverResult.Failed(id, it) }
+                else put(request, frame, what)?.let { return Written.Failed(it) }
             }
         }
-        // Read back: what the watch kept.
+        return Written.Frames(written)
+    }
+
+    /** Every written frame read back: what the watch kept. */
+    private suspend fun readBack(conn: WatchConnection, written: List<Pair<ByteArray, ByteArray>>, cities: Int, inTurn: Boolean, log: (String) -> Unit): DriverResult<Unit> {
+        val id = Keys.WORLD_CITY_SET.id
         for ((request, frame) in written) {
-            val back = conn.readFrame(request) ?: return DriverResult.Unconfirmed(id).also { log("World cities: no read-back of ${hex(request)}") }
-            val same = if (frame[0].toInt() == WorldCityFrames.DST_STATE) WorldCityFrames.sameDstState(back, frame) else back.contentEquals(frame)
+            val back = readClock(conn, request, inTurn, log)
+                ?: return DriverResult.Unconfirmed(id).also { log("World cities: no read-back of ${hex(request)}") }
+            val same = if ((frame[0].toInt() and 0xFF) == WorldCityFrames.DST_STATE) WorldCityFrames.sameDstState(back, frame) else back.contentEquals(frame)
             if (!same) {
                 log("World cities: the watch did not keep ${hex(frame)}, it answers ${hex(back)}")
                 return DriverResult.Failed(id, "The watch did not keep the world city.")
             }
         }
-        log("World cities: ${placed.size} set, ${written.size} frames written and read back")
+        log("World cities: $cities set, ${written.size} frames written and read back")
         return DriverResult.Ok(Unit)
     }
 }

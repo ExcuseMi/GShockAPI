@@ -100,40 +100,80 @@ class WorldCityWriteTest {
     @Test fun theH5600WritesItsOneWorldCityThroughItsDriver() = runTest {
         // A GBX-H5600's 1D 00 answer: home and world clock automatic, the home city
         // the phone's (76D6), the world city UTC (0000). Its 1E and 1F answers here: as UTC.
-        val gbx = TimeWatch("CASIO GBX-H5600", mutableMapOf(
-            "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
-            "1E 01" to bytes("1E 01 00 00 00 00 00"),
-            "1F 01" to bytes("1F 01 55 54 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
-        ))
+        val gbx = gbxH5600()
         val bound = BoundWatch(gbx, Drivers.driverFor(gbx.name))
         assertTrue(bound.has(Keys.WORLD_CITY_SET))
         val r = bound.set(Keys.WORLD_CITY_SET, listOf(WorldCity(1, "New York", "America/New_York")))
         assertTrue(r.toString(), r is DriverResult.Ok)
         assertEquals(1, gbx.locked)
         assertEquals(listOf(
+            // The DST transaction around the writes, as the Casio app does.
+            "21 00 01",
             // Only the world clock's flags and number change; the home clock's stay as the watch has them.
             "1D 00 01 02 02 D6 76 CA 00 FF FF FF FF FF FF",
+            // The home clock's 1E back as read, before the world clock's.
+            "1E 00 D6 76 04 04 02",
             "1E 01 CA 00 EC 04 01",
             "1F 01 4E 45 57 20 59 4F 52 4B 00 00 00 00 00 00 00 00 00 00",
+            "21 01 01",
         ), gbx.writes)
-        assertEquals(listOf("1D 00", "1E 01", "1F 01"), gbx.reads.takeLast(3))
         assertTrue(bound.set(Keys.WORLD_CITY_SET, listOf(WorldCity(2, "Tokyo", "Asia/Tokyo"))) is DriverResult.Unsupported)
     }
 
     @Test fun theH5600PlacesWithTheCasioAppsCities() = runTest {
-        val gbx = TimeWatch("CASIO GBX-H5600", mutableMapOf(
-            "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
-            "1E 01" to bytes("1E 01 00 00 00 00 00"),
-            "1F 01" to bytes("1F 01 55 54 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
-        ))
+        val gbx = gbxH5600()
         val r = BoundWatch(gbx, Drivers.driverFor(gbx.name)).set(Keys.WORLD_CITY_SET, listOf(WorldCity(1, "Osaka", "Asia/Tokyo", 211)))
         assertTrue(r.toString(), r is DriverResult.Ok)
         // Osaka (211, D3 00): not one of the 51 cities, the watch is given its own number and no DST flags.
-        assertEquals(listOf("1D 00 01 02 00 D6 76 D3 00 FF FF FF FF FF FF", "1E 01 D3 00 24 04 00"), gbx.writes.take(2))
+        assertEquals(listOf("1D 00 01 02 00 D6 76 D3 00 FF FF FF FF FF FF", "1E 00 D6 76 04 04 02", "1E 01 D3 00 24 04 00"), gbx.writes.subList(1, 4))
     }
 
+    @Test fun theH5600sOneEReadsComeInTurnWhicheverClockIsAsked() = runTest {
+        // As the GBX-H5600 answered on 0.1.402: "1E 01" asked three times gave 1E 01, FF 81 1E, 1E 00. The write
+        // started at the end of a round (the refusal) and failed with "no answer to 1E 01".
+        for (phase in 0..2) {
+            val gbx = gbxH5600(turnPhase = phase)
+            val log = mutableListOf<String>()
+            val r = WorldCityWrite.write(gbx, driverOf(gbx.name).file, listOf(WorldCity(1, "Osaka", "Asia/Tokyo", 211)), winter) { log += it }
+            assertTrue("phase $phase: $r ${log.joinToString("\n")}", r is DriverResult.Ok)
+            assertEquals("phase $phase", "1E 00 D6 76 04 04 02", gbx.writes[2])
+            assertEquals("phase $phase", "1E 01 D3 00 24 04 00", gbx.writes[3])
+            assertEquals("phase $phase", "21 01 01", gbx.writes.last())
+        }
+    }
+
+    @Test fun aRoundWithoutTheAskedClockFailsAndStillEndsTheTransaction() = runTest {
+        val gbx = gbxH5600(turnPhase = 0)
+        gbx.frames.remove("1E 01")
+        val r = WorldCityWrite.write(gbx, driverOf(gbx.name).file, listOf(WorldCity(1, "Osaka", "Asia/Tokyo", 211)), winter) {}
+        assertTrue(r.toString(), r is DriverResult.Failed)
+        assertEquals("21 01 01", gbx.writes.last())
+    }
+
+    /**
+     * A GBX-H5600: its 1D 00 answer (home and world clock automatic, the home city 76D6, the world city 0000), the
+     * home clock's 1E, the world clock as UTC. Its 1E reads come in turn: clock 0, clock 1, a refusal, from [turnPhase].
+     */
+    private fun gbxH5600(turnPhase: Int = 0) = TimeWatch("CASIO GBX-H5600", mutableMapOf(
+        "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
+        "1E 00" to bytes("1E 00 D6 76 04 04 02"),
+        "1E 01" to bytes("1E 01 00 00 00 00 00"),
+        "1F 01" to bytes("1F 01 55 54 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
+    ), turn = listOf("1E 00", "1E 01", null), turnPhase = turnPhase)
+
     /** A watch in memory: its time registers by request (`1F 02`), the writes in order. */
-    private class TimeWatch(override val name: String, val frames: MutableMap<String, ByteArray>, val keeps: Boolean = true) : WatchConnection {
+    private class TimeWatch(
+        override val name: String, val frames: MutableMap<String, ByteArray>, val keeps: Boolean = true,
+        /** The 1E answers in turn (null: a refusal), whichever clock is asked; empty: answered by request. */
+        val turn: List<String?> = emptyList(), turnPhase: Int = 0,
+    ) : WatchConnection {
+        private var next = turnPhase
+        override suspend fun readFrameInTurn(request: ByteArray): ByteArray? {
+            if (turn.isEmpty()) return readFrame(request)
+            val k = turn[next++ % turn.size]
+            reads += key(request)
+            return k?.let { frames[it]?.copyOf() }
+        }
         override val state: StateFlow<LinkState> = MutableStateFlow(LinkState.READY)
         val writes = mutableListOf<String>()
         val reads = mutableListOf<String>()

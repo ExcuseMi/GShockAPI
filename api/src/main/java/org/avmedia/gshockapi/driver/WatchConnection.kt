@@ -36,6 +36,12 @@ interface WatchConnection {
     /** The answer to the request [request] (`1F 02`), code first, never an older one; null when none. Default: no such read here. */
     suspend fun readFrame(request: ByteArray): ByteArray? = null
 
+    /**
+     * The answer to [request] whatever its second byte, for a register the watch answers in turn (the H5600 family's
+     * `1E`: clock 0, clock 1, then a refusal, whichever clock was asked); null when refused or none. Default: [readFrame].
+     */
+    suspend fun readFrameInTurn(request: ByteArray): ByteArray? = readFrame(request)
+
     /** [frame] written as it is; true when the watch confirmed the write. Default: no such write here. */
     suspend fun writeFrame(frame: ByteArray): Boolean = false
 
@@ -84,6 +90,11 @@ class LinkConnection(private val link: WatchLink) : WatchConnection {
         if (request.size < 2) return readFrame(request.first().toInt() and 0xFF)
         val sub = request[1]
         return link.rawSettings.read(request.copyOf(), fresh = true) { it.size > 1 && it[1] == sub }.frame
+    }
+
+    override suspend fun readFrameInTurn(request: ByteArray): ByteArray? {
+        link.checkTracked()
+        return link.rawSettings.read(request.copyOf(), fresh = true).frame
     }
 
     /** Written on the link; the time code's kept answer of that register ("1F02") is dropped, so its next read asks the watch. */
