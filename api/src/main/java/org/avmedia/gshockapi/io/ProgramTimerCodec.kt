@@ -4,7 +4,10 @@ package org.avmedia.gshockapi.io
  * Program timer 0x2A of the DW-H5600 family (the Interval timer workout's own settings). Read with the bare code; the
  * answer is 17 bytes: `2A <repeat> <timer 1> ... <timer 5>`, each timer 3 bytes: seconds (BCD), minutes (BCD) and a
  * kind byte (0 work A, 1 work B, 2 rush, 3 rest). The watch does not show the kind: a change never touches it.
- * A write is the whole frame as read, with only the changed bytes, at its read length.
+ * The repeat byte is a plain number (10 is 0x0A). A write is the whole frame as read, with only the changed bytes, at
+ * its read length. Read and write checked on a GBX-H5600: `2A 01 00 10 00 ...` is repeat 1, timer 1 10'00" as the
+ * watch shows it; a minutes byte written as 0x1E came back as 0x24 (the watch corrects a byte that is not BCD), 0x30
+ * was kept.
  */
 object ProgramTimerCodec {
     const val CODE = 0x2A

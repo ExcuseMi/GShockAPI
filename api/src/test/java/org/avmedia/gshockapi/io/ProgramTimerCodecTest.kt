@@ -67,6 +67,29 @@ class ProgramTimerCodecTest {
         assertEquals(0x07.toByte(), ProgramTimerCodec.withTimer(read, 5, 59, 7)!![14])
     }
 
+    /** Each timer is seconds then minutes, both BCD: 0'30" is `30 00`, 1'05" is `05 01`, 10'00" is `00 10`. */
+    @Test
+    fun minutesAndSecondsAreBcdSecondsFirst() {
+        assertArrayEquals(bytes(0x30, 0x00, 0x00), ProgramTimerCodec.withTimer(read, 1, 0, 30)!!.copyOfRange(2, 5))
+        assertArrayEquals(bytes(0x05, 0x01, 0x00), ProgramTimerCodec.withTimer(read, 1, 1, 5)!!.copyOfRange(2, 5))
+        assertArrayEquals(bytes(0x00, 0x10, 0x00), ProgramTimerCodec.withTimer(read, 1, 10, 0)!!.copyOfRange(2, 5))
+        assertEquals(ProgramTimerCodec.Timer(1, 5, 0), ProgramTimerCodec.parse(read.copyOf().also { it[2] = 0x05; it[3] = 0x01 })!!.timers[0])
+    }
+
+    /** A minutes byte written as 0x1E came back from the watch as 0x24 (24 minutes): 0x1E is not BCD and is unreadable. */
+    @Test
+    fun theWatchCorrectedNonBcdAndTheCodecRefusesIt() {
+        assertNull(ProgramTimerCodec.parse(read.copyOf().also { it[3] = 0x1E }))
+        assertEquals(24, ProgramTimerCodec.parse(read.copyOf().also { it[3] = 0x24 })!!.timers[0].minutes)
+        assertEquals(30, ProgramTimerCodec.parse(read.copyOf().also { it[3] = 0x30 })!!.timers[0].minutes)
+    }
+
+    /** The repeat byte is a plain number: 10 is 0x0A, not BCD 0x10. */
+    @Test
+    fun repeatIsPlain() {
+        assertEquals(0x0A.toByte(), ProgramTimerCodec.withRepeat(read, 10)!![1])
+    }
+
     @Test
     fun refusesValuesOutsideTheRanges() {
         assertNull(ProgramTimerCodec.withTimer(read, 0, 1, 0))
