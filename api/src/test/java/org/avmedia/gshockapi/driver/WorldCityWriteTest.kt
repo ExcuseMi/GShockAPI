@@ -120,6 +120,18 @@ class WorldCityWriteTest {
         assertTrue(bound.set(Keys.WORLD_CITY_SET, listOf(WorldCity(2, "Tokyo", "Asia/Tokyo"))) is DriverResult.Unsupported)
     }
 
+    @Test fun theH5600PlacesWithTheCasioAppsCities() = runTest {
+        val gbx = TimeWatch("CASIO GBX-H5600", mutableMapOf(
+            "1D 00" to bytes("1D 00 01 02 02 D6 76 00 00 FF FF FF FF FF FF"),
+            "1E 01" to bytes("1E 01 00 00 00 00 00"),
+            "1F 01" to bytes("1F 01 55 54 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
+        ))
+        val r = BoundWatch(gbx, Drivers.driverFor(gbx.name)).set(Keys.WORLD_CITY_SET, listOf(WorldCity(1, "Osaka", "Asia/Tokyo", 211)))
+        assertTrue(r.toString(), r is DriverResult.Ok)
+        // Osaka (211, D3 00): not one of the 51 cities, the watch is given its own number and no DST flags.
+        assertEquals(listOf("1D 00 01 02 00 D6 76 D3 00 FF FF FF FF FF FF", "1E 01 D3 00 24 04 00"), gbx.writes.take(2))
+    }
+
     /** A watch in memory: its time registers by request (`1F 02`), the writes in order. */
     private class TimeWatch(override val name: String, val frames: MutableMap<String, ByteArray>, val keeps: Boolean = true) : WatchConnection {
         override val state: StateFlow<LinkState> = MutableStateFlow(LinkState.READY)

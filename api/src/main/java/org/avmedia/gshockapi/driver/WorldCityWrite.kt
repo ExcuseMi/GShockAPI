@@ -12,9 +12,10 @@ import timber.log.Timber
 /**
  * One world time city to set: world slot [slot] (1 first; slot 0 is the home city, which the time sync sets from the
  * phone's zone), shown on the watch as [name] (upper-cased to ASCII, at most 18 characters), its time from the IANA
- * zone [zone] ("Asia/Tokyo").
+ * zone [zone] ("Asia/Tokyo"). [number] is a city number of the watch's table when one was picked ("OSAKA" of
+ * Asia/Tokyo); null lets the zone choose.
  */
-data class WorldCity(val slot: Int, val name: String, val zone: String)
+data class WorldCity(val slot: Int, val name: String, val zone: String, val number: Int? = null)
 
 /**
  * The frames of a world city on the StandardProtocol families (gmw.json, standard.json, ecb.json): pure, no watch
@@ -43,8 +44,11 @@ object WorldCityFrames {
     const val DST_ON = 0x01
     const val DST_AUTO = 0x02
 
-    /** One city of the watch's own table: its number, the `1E` offset, DST difference and rule bytes. */
-    data class TableCity(val name: String, val zone: String, val number: Int, val offset: Int, val dstDiff: Int, val rule: Int)
+    /** One city of the watch's own table: its number, the `1E` offset, DST difference and rule bytes, and its place when known. */
+    data class TableCity(
+        val name: String, val zone: String, val number: Int, val offset: Int, val dstDiff: Int, val rule: Int,
+        val latitude: Double? = null, val longitude: Double? = null,
+    )
 
     /**
      * The cities the watch offers itself, as the library's time zone notes list them (CasioTimeZoneHelper): number from
@@ -112,11 +116,19 @@ object WorldCityFrames {
 
     private fun quarters(seconds: Int): Int = Math.floorDiv(seconds, 15 * 60)
 
-    /** The table city of [zone] at [now]: the same zone, or one with the same rules; null when its bytes no longer fit the zone. */
-    fun tableCityOf(zone: ZoneId, now: Instant): TableCity? {
+    /**
+     * The city of [table] for [zone] at [now]: the city [number] when given, else one of the same zone (the one named
+     * [name] first, then the zone's own city, [CasioCities.mainOf]), else one with the same rules; null when none of
+     * their bytes fit the zone now.
+     */
+    fun tableCityOf(zone: ZoneId, now: Instant, table: List<TableCity> = TABLE, number: Int? = null, name: String? = null): TableCity? {
         val rules = zone.rules
-        val exact = TABLE.firstOrNull { it.zone == zone.id }
-        val candidates = listOfNotNull(exact) + TABLE.filter { it !== exact && sameRules(rules, ZoneId.of(it.zone).rules, now) }
+        val picked = number?.let { n -> table.firstOrNull { it.number == n } }
+        val sameZone = table.filter { it.zone == zone.id }
+        val own = CasioCities.mainOf(zone.id, sameZone)
+        val named = name?.let(::watchName)?.takeIf { it.isNotEmpty() }?.let { n -> sameZone.firstOrNull { it.name == n } }
+        val first = (listOfNotNull(picked, named, own) + sameZone).distinct()
+        val candidates = first + table.filter { it !in first && runCatching { sameRules(rules, ZoneId.of(it.zone).rules, now) }.getOrDefault(false) }
         return candidates.firstOrNull { fits(it, rules, now) }
     }
 
@@ -137,13 +149,13 @@ object WorldCityFrames {
         return rules.getDaylightSavings(next.instant.plusSeconds(1)).seconds.toInt()
     }
 
-    /** What [city] writes at [now]; null for a zone the phone does not know or a name with nothing to show. */
-    fun place(city: WorldCity, now: Instant): Placed? {
+    /** What [city] writes at [now] with the cities of [table]; null for a zone the phone does not know or a name with nothing to show. */
+    fun place(city: WorldCity, now: Instant, table: List<TableCity> = TABLE): Placed? {
         val zone = runCatching { ZoneId.of(city.zone) }.getOrNull() ?: return null
         val name = watchName(city.name).ifEmpty { return null }
         val rules = zone.rules
         val inDst = rules.isDaylightSavings(now)
-        tableCityOf(zone, now)?.let { t ->
+        tableCityOf(zone, now, table, city.number, city.name)?.let { t ->
             val flags = if (t.rule != 0) DST_AUTO or (if (inDst) DST_ON else 0) else 0
             return Placed(t.number, t.offset, t.dstDiff, t.rule, flags, name, t)
         }
@@ -212,6 +224,16 @@ object WorldCityWrite {
     /** Families whose write is not checked on a watch yet: [checked] says so until the owner confirms it. */
     private val NOT_CHECKED = setOf("h5600")
 
+    /**
+     * The city table a world city of [file]'s family is placed with: the 315 cities of the Casio app ([CasioCities]) on
+     * the H5600 family, the 51 of [WorldCityFrames.TABLE] on the others.
+     */
+    fun table(file: DataFile): List<WorldCityFrames.TableCity> = if (file.family == "h5600") CasioCities.ALL else WorldCityFrames.TABLE
+
+    /** The city table of the watch [advertisedName] ([table]); the 51 cities for a watch without a data driver. */
+    fun table(advertisedName: String): List<WorldCityFrames.TableCity> =
+        runCatching { (Drivers.driverFor(advertisedName) as? DataDriver)?.let { table(it.file) } }.getOrNull() ?: WorldCityFrames.TABLE
+
     /** Whether the world city write of [advertisedName] was checked on a watch; false: not checked on a watch yet. */
     fun checked(advertisedName: String): Boolean =
         (Drivers.driverFor(advertisedName) as? DataDriver)?.file?.family !in NOT_CHECKED
@@ -244,7 +266,8 @@ object WorldCityWrite {
         if (cities.isEmpty()) return DriverResult.Ok(Unit)
         cities.firstOrNull { it.slot !in 1..n }?.let { return DriverResult.Unsupported(id, "${DataFile.modelName(conn.name)} has world cities 1 to $n, not ${it.slot}") }
         if (cities.map { it.slot }.toSet().size != cities.size) return DriverResult.Failed(id, "one city per slot")
-        val placed = cities.associate { c -> c.slot to (WorldCityFrames.place(c, now) ?: return DriverResult.Failed(id, "no time zone ${c.zone} or no name")) }
+        val table = table(file)
+        val placed = cities.associate { c -> c.slot to (WorldCityFrames.place(c, now, table) ?: return DriverResult.Failed(id, "no time zone ${c.zone} or no name")) }
         return conn.withTimeFrames {
             val session = file.family == "gmw" && GmwB5000.clockEditSession
             if (session && !conn.writeFrame(GmwFrames.SESSION_BEGIN)) return@withTimeFrames DriverResult.Failed(id, "the clock edit session did not start")
