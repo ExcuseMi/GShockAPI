@@ -120,6 +120,7 @@ class TransferWaitsForWatchSetupTest {
 
         assertNotNull("the LifeLog read ends", data)
         assertNull(data!!.h5600)
+        assertEquals("the next link reads at once", org.avmedia.gshockapi.model.StepCounterData.NEXT_LINK_NO_SETUP, data.atNextLink)
         assertNull("no workout read", workouts)
         assertTrue("nothing on the link: ${link.frames}", link.frames.isEmpty())
         assertTrue("no workout session: $workoutWrites", workoutWrites.isEmpty())

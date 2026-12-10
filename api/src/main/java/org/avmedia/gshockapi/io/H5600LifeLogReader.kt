@@ -363,7 +363,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             when (watchSetupReady()) {
                 org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.READY -> {}
                 org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.LINK_GONE -> return StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_DROPPED)
-                org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.TIMED_OUT -> return StepCounterData.unavailable()
+                org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.TIMED_OUT -> return StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_NO_SETUP)
             }
             // The short connection interval for the read, held until it ended ([org.avmedia.gshockapi.link.LinkSpeedHold]).
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
@@ -424,7 +424,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             }
             org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.TIMED_OUT -> {
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-                    "LifeLog read left out: no 47 01 in ${link.connection.setup.watchSetupWaitMs / 1000} s on this link",
+                    "LifeLog read left out: no 47 01 in ${link.connection.setup.watchSetupWaitMs / 1000} s on this link (kind ${link.connection.setup.lastKind ?: "?"}); read at the next link",
                 )
                 lastError = "The watch has not finished its setup on this connection. The LifeLog is read at the next connection."
             }

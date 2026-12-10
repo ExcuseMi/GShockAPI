@@ -50,7 +50,7 @@ data class StepCounterData(
     /** The DW-H5600 LifeLog read stopped before the watch's END: only the blocks it confirmed, the rest is still on the watch. */
     val stoppedEarly: Boolean = false,
     /**
-     * The read was left for the watch's next link, and why ([NEXT_LINK_BUSY], [NEXT_LINK_DROPPED]): an expected case,
+     * The read was left for the watch's next link, and why ([NEXT_LINK_BUSY], [NEXT_LINK_DROPPED], [NEXT_LINK_NO_SETUP]): an expected case,
      * not a failure. Null for every other read.
      */
     val atNextLink: String? = null,
@@ -61,6 +61,12 @@ data class StepCounterData(
 
         /** The link ended while the read waited for the watch's setup. */
         const val NEXT_LINK_DROPPED = "the link dropped"
+
+        /**
+         * The watch sent no `47 01` on this link in time: a link the phone made (kinds 0 and 10) gets none, the watch
+         * ends it within minutes and comes back by itself (kind 13 or 14) with its full setup.
+         */
+        const val NEXT_LINK_NO_SETUP = "the watch's setup did not end on this link"
 
         fun unavailable() =
             StepCounterData(
