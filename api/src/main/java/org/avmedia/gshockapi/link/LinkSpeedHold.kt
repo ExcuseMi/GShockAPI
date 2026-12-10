@@ -35,10 +35,13 @@ class LinkSpeedHold internal constructor(
         val saved: Int,
         val writes: Int,
         val intervalMs: Double?,
+        /** Reads whose request went out but got no answer (the link ended under them, a refusal, no answer in time). */
+        val failed: Int = 0,
     ) {
-        /** "settings read: 9 reads (4 more answered without a request), 1 writes in 1.3 s; link 15 ms" */
+        /** "settings read: 9 reads (4 more answered without a request), 1 writes in 1.3 s; link 15 ms"; "0 reads (1 failed)" */
         fun summary(): String {
-            val saving = if (saved > 0) " ($saved more answered without a request)" else ""
+            val saving = listOfNotNull("$failed failed".takeIf { failed > 0 }, "$saved more answered without a request".takeIf { saved > 0 })
+                .takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
             val link = if (intervalMs == null) "interval unknown" else String.format(java.util.Locale.US, "%.0f ms", intervalMs)
             return String.format(java.util.Locale.US, "%s: %d reads%s, %d writes in %.1f s; link %s", what, reads, saving, writes, durationMs / 1000.0, link)
         }
@@ -58,6 +61,7 @@ class LinkSpeedHold internal constructor(
     private var reads = 0
     private var saved = 0
     private var writes = 0
+    private var failed = 0
     private val works = mutableSetOf<String>()
 
     /** Counts the held stretches: an answer kept during one is good for the rest of it ([sameStretch]). */
@@ -97,7 +101,7 @@ class LinkSpeedHold internal constructor(
                 stretch++
                 this.what = what
                 startedMs = clock()
-                reads = 0; saved = 0; writes = 0
+                reads = 0; saved = 0; writes = 0; failed = 0
                 ask = true
             } else {
                 // The watch may have gone back by itself meanwhile (it does about 6 s after a connection): asked again, not
@@ -133,6 +137,9 @@ class LinkSpeedHold internal constructor(
     /** One settings read answered without a request of its own (it joined the same request, or a fresh answer). */
     fun onSaved() = synchronized(this) { if (high) saved++ }
 
+    /** A read counted by [onRead] that got no answer (the link ended under it, a refusal, no answer in time): failed, not a read. */
+    fun onReadFailed() = synchronized(this) { if (high && reads > 0) { reads--; failed++ } }
+
     /** One write during the stretch. */
     fun onWrite() = synchronized(this) { if (high) writes++ }
 
@@ -143,7 +150,7 @@ class LinkSpeedHold internal constructor(
             if (holders > 0 || !high) return
             high = false
             releaser = null
-            burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs())
+            burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs(), failed)
             last = burst
             worked = works.toSet()
         }

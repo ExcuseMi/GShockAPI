@@ -338,7 +338,16 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
                 pending.deferred.complete(before)
                 before
             } else {
-                send(request, code, timeoutMs, pending)
+                try {
+                    send(request, code, timeoutMs, pending)
+                } catch (e: Failure) {
+                    // Sent but not answered (the link ended under it, a refusal): the sync's line counts it as failed, not as a read.
+                    if (pending.wentOut) watchLink.fast.onReadFailed()
+                    throw e
+                } catch (e: NoAnswer) {
+                    if (pending.wentOut) watchLink.fast.onReadFailed()
+                    throw e
+                }
             }
         }
     }
