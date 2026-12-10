@@ -5,7 +5,7 @@ package org.avmedia.gshockapi.io
  * timer's number (`44 01` to `44 05`); the answer is `44 <n> <name>`: the name in ASCII, filled with 00 to the end of
  * the frame (20 bytes on a GBX-H5600: 18 name bytes). The watch's own names are WORKOUT_1 to WORKOUT_5; an empty name
  * stands for that default. A name is up to [MAX] characters: A to Z, 0 to 9 and `/+-_?&`. A write is the whole frame
- * as read with only the name bytes changed, at its read length. Writing is not checked on a watch yet.
+ * as read with only the name bytes changed, at its read length. Writing is checked on a GBX-H5600.
  */
 object TimerNameCodec {
     const val CODE = 0x44
