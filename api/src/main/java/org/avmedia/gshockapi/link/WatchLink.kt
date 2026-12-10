@@ -209,15 +209,20 @@ class WatchLink internal constructor(
         connection.setup.timeAtSetup = { kind -> org.avmedia.gshockapi.casio.TimeAtSetup.decide(key, kind) }
         connection.setup.timeWhenAsked = { org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks(key) }
         // The end of the setup writes this watch's own time and DST values.
-        connection.setup.timeWriter = {
+        // [then] runs once the write ended (written or given up): the setup's 0x28 read after the time.
+        connection.setup.timeWriter = { then ->
             // This link's own time code, for every model.
             scope.launch {
-                // One more try when a read or the write did not get through and the watch is still there.
-                for (attempt in 1..TIME_WRITE_TRIES) {
-                    val failed = runCatching { time.set() }.exceptionOrNull() ?: break
-                    ConnectionKeepAlive.log("time write failed (try $attempt of $TIME_WRITE_TRIES): ${failed.message}")
-                    if (attempt == TIME_WRITE_TRIES || state.value != LinkState.READY) break
-                    kotlinx.coroutines.delay(timeRetryMs)
+                try {
+                    // One more try when a read or the write did not get through and the watch is still there.
+                    for (attempt in 1..TIME_WRITE_TRIES) {
+                        val failed = runCatching { time.set() }.exceptionOrNull() ?: break
+                        ConnectionKeepAlive.log("time write failed (try $attempt of $TIME_WRITE_TRIES): ${failed.message}")
+                        if (attempt == TIME_WRITE_TRIES || state.value != LinkState.READY) break
+                        kotlinx.coroutines.delay(timeRetryMs)
+                    }
+                } finally {
+                    runCatching { then() }
                 }
             }
         }

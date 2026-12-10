@@ -12,8 +12,17 @@ private class FakeWriter : WatchWriter {
     val all = ArrayList<List<Int>>()
     val requests = ArrayList<Int>()
     val linkLoss = ArrayList<Int>()
-    override fun writeAllFeatures(bytes: ByteArray) { all += bytes.map { it.toInt() and 0xFF } }
-    override fun request(code: Int) { requests += code }
+
+    /** Every read and write in order: "r 28", "w 25 18 18 17 20 01 01" (and "time" from the test's time writer). */
+    val events = ArrayList<String>()
+    override fun writeAllFeatures(bytes: ByteArray) {
+        all += bytes.map { it.toInt() and 0xFF }
+        events += "w " + bytes.joinToString(" ") { "%02X".format(it) }
+    }
+    override fun request(code: Int) {
+        requests += code
+        events += "r %02X".format(code)
+    }
     override fun writeLinkLoss(level: Int) { linkLoss += level }
 }
 
@@ -27,7 +36,12 @@ class ConnectionKeepAliveTest {
         singleKeepAlive.clock = { 1_700_000_000_000L }
         TestLog.clear()
         singleSetup.busy = { false }
-        singleSetup.timeWriter = { timeWrites++ }
+        // The time step (read 1D, DST, 09) as one event; its end runs the setup's next step, as the link's writer does.
+        singleSetup.timeWriter = { then ->
+            timeWrites++
+            fake.events += "time"
+            then()
+        }
     }
 
     private var timeWrites = 0
@@ -91,9 +105,49 @@ class ConnectionKeepAliveTest {
     private fun finishWithName() {
         assertEquals(0x23, fake.requests.last())
         receive("0x23 41 42 43")
-        assertEquals(listOf(0x23, 0x41, 0x42, 0x43), fake.all.last())
+        assertTrue(fake.all.contains(listOf(0x23, 0x41, 0x42, 0x43)))
         assertEquals(0x28, fake.requests.last())
         assertEquals("the time write runs on every connection", 1, timeWrites)
+    }
+
+    /**
+     * Kind 10 (the link right after pairing): the watch's own app reads 0x26 and 0x28, then writes the leap seconds
+     * (0x25), the time step (read 0x1D, DST, 0x09) and reads 0x28 again. Without it the watch sent no 47 01 and ended the
+     * link after about 45 s.
+     */
+    @Test fun kindTenEndsWithTheLeapSecondsTheTimeAndAnother28() {
+        singleSetup.reset()
+        receive("0x10 00 00 00 00 00 00 00 0A 00")
+        receive("0x11 01 02 03 04 0F 06 07 08 09 0A 0B 0C")
+        receive("0x3B 01 02 03")
+        receive("0x3A 00 01 02 03 04 05 06 07 08 09 10 11")
+        fake.events.clear()
+        receive("0x23 41 42 43")
+        assertEquals(listOf("w 23 41 42 43", "r 26", "r 28", "w 25 18 18 17 20 01 01", "time", "r 28"), fake.events)
+        val log = TestLog.recentEvents()
+        assertTrue(log.toString(), log.any { it.endsWith("0x25 leap seconds written: 25 18 18 17 20 01 01") })
+        assertTrue(log.toString(), log.any { it.endsWith("0x28 watch condition requested after the time write") })
+    }
+
+    /** The connect press (kind 1): no 0x26, the same time step in the same order. */
+    @Test fun kindOneEndsWithTheSameTimeStep() {
+        singleSetup.reset()
+        receive("0x10 00 00 00 00 00 00 00 01 00")
+        receive("0x11 01 02 03 04 04 06 07 08")
+        fake.events.clear()
+        receive("0x23 41 42 43")
+        assertEquals(listOf("w 23 41 42 43", "r 28", "w 25 18 18 17 20 01 01", "time", "r 28"), fake.events)
+    }
+
+    /** The watch asks for the time (39 02, the daily update): leap seconds, the time step, then 0x28, like the watch's own app. */
+    @Test fun thirtyNineTwoWritesTheLeapSecondsBeforeTheTimeAndReads28After() {
+        kindFourteenUpTo39()
+        receive("0x28 00 00 00 00 00 00 00 00 00")
+        receive("0x39 00")
+        fake.events.clear()
+        receive("0x39 02")
+        assertEquals(listOf("w 25 18 18 17 20 01 01", "time", "r 28"), fake.events)
+        assertTrue(TestLog.recentEvents().none { it.contains("leap-second write") && it.contains("skipped") })
     }
 
     private fun kindFourteenUpTo39() {
@@ -165,7 +219,8 @@ class ConnectionKeepAliveTest {
         receive("0x11 01 02 03 04 04 06 07 08")
         receive("0x23 41")
         receive("0x11 01 02 03 04 04 06 07 08")
-        assertEquals("a finished setup does not answer a second 0x11", 2, fake.all.size)
+        // 0x11, the name and the leap seconds (0x25) of the time step.
+        assertEquals("a finished setup does not answer a second 0x11", 3, fake.all.size)
     }
 
     @Test fun aReconnectWithoutConnectStartsTheSetupAgain() {

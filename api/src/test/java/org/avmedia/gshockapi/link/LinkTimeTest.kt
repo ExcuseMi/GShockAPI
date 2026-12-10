@@ -137,7 +137,7 @@ class LinkTimeTest {
         val a = readyLink(links, "A", gattA)
         readyLink(links, "B", gattB)
         watch(a, gattA)
-        a.connection.setup.timeWriter()
+        a.connection.setup.timeWriter {}
         waitUntil("A's time written after its setup", 10_000) { gattA.writes().any { it.startsWith("w 09 ") } }
         assertEquals(emptyList<String>(), gattB.writes())
     }
@@ -195,7 +195,7 @@ class LinkTimeTest {
         val a = readyLink(links, "A", gatt)
         a.timeRetryMs = 20
         watchRefusing(a, gatt, "1D 00", times = 1)
-        a.connection.setup.timeWriter()
+        a.connection.setup.timeWriter {}
         waitUntil("the time written at the second try", 10_000) { gatt.writes().any { it.startsWith("w 09 ") } }
         waitUntil("both tries reported") { reports.size == 2 }
         assertTrue(reports.toString(), reports[0].startsWith("time false") && reports[1] == "time true")

@@ -8,6 +8,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * read `0x11` and write it back with byte index 4 bit 2 cleared; on a reconnect of the always-connect kind (9 or 10)
  * also read `0x3B` and write it back unchanged, then read `0x3A` and write it back with bytes index 7 and 8 set to
  * `DC 05`. The "settings data for this kind of connection" step is not traced and is left out.
+ * The end of the setup on kinds 0, 1, 9 and 10 (9 and 10 read `0x26` first), as the watch's own app: read `0x28`, then
+ * the time step: write `0x25` (leap seconds), the time (read `0x1D`, write the DST values, write `0x09`), then read
+ * `0x28` again. The watch's own ask for the time (`39 02`) runs the same time step.
  *
  * Driven by the frames the watch sends; one run per connection ([reset] at the start of a connection).
  * Never answers a frame it did not ask for. One per link ([ConnectionContext]): its writes go through that link's
@@ -49,6 +52,10 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         private const val CODE_NAME = 0x23
         private const val CODE_CONDITION = 0x28
         private const val CODE_TIME_MANAGER = 0x39
+        private const val CODE_DEVICE_INFO = 0x26
+
+        /** The leap seconds the watch's own app writes before the time: 18 s now, 18 s at the next change, from 2017-01-01. */
+        val LEAP_SECONDS: ByteArray = byteArrayOf(0x25, 0x18, 0x18, 0x17, 0x20, 0x01, 0x01)
         private val ALWAYS_CONNECT_KINDS = setOf(9, 10)
 
         /** 13: the watch connected itself after sleep, 14: after a link loss. The setup on these kinds: no 0x11, 0x3A, 0x3B; the 0x39 exchange. */
@@ -71,7 +78,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     @Volatile var busy: () -> Boolean = { false }
 
     /** The end of the setup, run on every connection (kind 14 included): the time and the DST values. */
-    @Volatile var timeWriter: () -> Unit = {}
+    @Volatile var timeWriter: (then: () -> Unit) -> Unit = { it() }
 
     /** Whether the end of a setup without the `0x39` exchange writes the time ([org.avmedia.gshockapi.casio.TimeAtSetup.decide] with this link's key). */
     @Volatile var timeAtSetup: (kind: Int?) -> Boolean = { true }
@@ -267,12 +274,29 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             return
         }
         step = Step.DONE
+        if (reconnectKind) {
+            keepAlive.writer.request(CODE_DEVICE_INFO)
+            ConnectionKeepAlive.log("0x26 requested")
+        }
         keepAlive.writer.request(CODE_CONDITION)
         ConnectionKeepAlive.log("0x28 watch condition requested")
         if (runCatching { timeAtSetup(lastKind) }.getOrDefault(true)) {
-            timeWriter()
+            timeStep()
             ConnectionKeepAlive.log("time and DST write started")
         } else ConnectionKeepAlive.log("time not written at the setup (kind ${lastKind ?: "?"})")
+    }
+
+    /**
+     * The time step of the watch's own app, at the end of the setup and on `39 02`: the leap seconds (`0x25`), the time
+     * (read `0x1D`, write the DST values, write `0x09`), then `0x28` once the time write ended.
+     */
+    private fun timeStep() {
+        keepAlive.writer.writeAllFeatures(LEAP_SECONDS.copyOf())
+        ConnectionKeepAlive.log("0x25 leap seconds written: " + LEAP_SECONDS.joinToString(" ") { "%02X".format(it) })
+        timeWriter {
+            keepAlive.writer.request(CODE_CONDITION)
+            ConnectionKeepAlive.log("0x28 watch condition requested after the time write")
+        }
     }
 
     fun on3b(data: String) {
@@ -315,10 +339,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     }
 
     private fun timeUpdate() {
-        ConnectionKeepAlive.log("leap-second write 25 18 18 17 20 01 01 skipped (values not confirmed)")
-        timeWriter()
-        keepAlive.writer.request(CODE_CONDITION)
-        ConnectionKeepAlive.log("time update: time and DST write started, 0x28 requested")
+        timeStep()
+        ConnectionKeepAlive.log("time update: time and DST write started")
     }
 
     /** The watch's `39` value (read at setup, and whenever it notifies again). Kinds 13 and 14 only. */
