@@ -36,7 +36,7 @@ The library works with many Bluetooth-enabled G-Shock, Edifice, Oceanus, and Pro
 
 ## Documentation
 
-The API documentation can be found [here](https://izivkov.github.io/GShockAPI/api/org.avmedia.gshockapi/index.html)
+The API documentation can be found [here](https://izivkov.github.io/GShockAPI/index.html) (or directly for the API package [here](https://izivkov.github.io/GShockAPI/api/org.avmedia.gshockapi/index.html)).
 
 To add support for a new watch, see [Adding support for a new watch](docs/ADDING_A_WATCH.md).
 
@@ -75,6 +75,8 @@ dependencies {
 The [Casio GShock Smart Sync](https://github.com/izivkov/CasioGShockSmartSync) app integrates G-Shock B5000/B5600/B2100 watches with Google services such as `Google Calendar` events. `Google Alarm Clock`, etc.
 
 The [WristVault](https://github.com/remigius-labs/WristVault) project turns your Casio G-Shock into encrypted micro-storage for passwords & keys up to 39 characters.
+
+[GShockSleepBridge](https://github.com/GShockSleepBridge/GShockSleepBridge) (Russian) - Native SwiftUI iOS 16+ app that syncs Casio GM-H5600 (3577) sleep stages to Apple Health.
 
 If you like us to list your project which uses this library, [contact us](mailto:izivkov@gmail.com) and we will include a link.
 

@@ -532,9 +532,9 @@ data object WatchInfo {
             put("GBD-200", WatchModel.GBD)
             // Module 3509: DW-B5600
             put("DW-B5600", WatchModel.DW_B5600)
-            // Module 3515: GBD-H2000, DW-GH5600
+            // Module 3515: GBD-H2000
             put("GBD-H2000", WatchModel.DW_H5600)
-            // Module 3515: DW-GH5600
+            // Module 3590: DW-GH5600
             put("DW-GH5600", WatchModel.DW_H5600)
             // Module 3516: DW-H5600
             put("DW-H5600", WatchModel.DW_H5600)
@@ -783,6 +783,12 @@ data object WatchInfo {
      */
     @RequiresApi(Build.VERSION_CODES.O)
     fun showsAppNotificationsNow(serviceFound: Boolean?): Boolean = (serviceFound ?: true) && hasAppNotifications
+
+    /**
+     * True when the exact device name resolves to the DW-H5600 model (DW-H5600, DW-GH5600, GM-H5600, GBX-H5600, GBD-H2000, ...).
+     * Pure: no watch needs to be connected, so a name seen in an advertisement can be asked about before the connection.
+     */
+    fun isH5600(watchName: String): Boolean = resolveModel(watchName) == WatchModel.DW_H5600
 
     private val h5600FamilyNames = setOf("DW-H5600", "DW-GH5600", "GM-H5600", "GBX-H5600")
 
