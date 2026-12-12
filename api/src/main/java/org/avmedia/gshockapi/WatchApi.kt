@@ -384,7 +384,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     @Deprecated("Use the watch's driver", ReplaceWith("watch.set(Keys.NOTIFICATION, notification)", "org.avmedia.gshockapi.driver.Keys"), DeprecationLevel.WARNING)
     suspend fun sendAppNotificationAndWait(notification: AppNotification): NotificationSender.Outcome =
-        queueAppNotification(notification).await()
+        queueAppNotification(notification).awaitOrDrop()
 
     /**
      * What the app does for this watch's notification list: [onStart] at each start command of the watch (`3D 00`, `01`,
@@ -404,7 +404,25 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
-        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).await()
+        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).awaitOrDrop()
+
+    /**
+     * Sends [notification] again under its own id (not 0): its delete frame, then the notification, as one unit
+     * ([org.avmedia.gshockapi.casio.LinkNotificationSender.sendTogether]), so the watch never keeps the delete without the notification after it.
+     * The outcome of the notification, or of the delete when that one failed (the notification is then not sent).
+     */
+    suspend fun replaceAppNotification(notification: AppNotification): NotificationSender.Outcome {
+        require(notification.id != 0) { "a notification sent again needs its id" }
+        val frames = listOf(AppNotificationIOFunctional.encodeDeletePacket(notification.id), AppNotificationIOFunctional.encodeNotificationPacket(notification))
+        val sender = link.notifications.sender
+        sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS
+        val outcomes = sender.sendTogether(frames.map { AppNotificationIOFunctional.xorEncodeBuffer(it, 0xFF) }).awaitOrDrop()
+        return outcomes.firstOrNull { it != NotificationSender.Outcome.SENT } ?: outcomes.last()
+    }
+
+    /** The awaited outcome; a caller that stops waiting drops the text when it did not go out yet. */
+    private suspend fun <T> Deferred<T>.awaitOrDrop(): T =
+        try { await() } catch (e: kotlinx.coroutines.CancellationException) { cancel(); throw e }
 
     private fun queueAppNotification(notification: AppNotification): Deferred<NotificationSender.Outcome> =
         queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(NotificationIds.assign(notification)))

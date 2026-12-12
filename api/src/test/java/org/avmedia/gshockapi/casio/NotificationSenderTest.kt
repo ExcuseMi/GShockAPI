@@ -102,4 +102,45 @@ class NotificationSenderTest {
     @Test fun anEmptyTextIsNotSent() = runBlocking {
         assertEquals(NotificationSender.Outcome.EMPTY, NotificationSender.send(ByteArray(0)).await())
     }
+
+    // A delete and the text that takes its place are one unit: a pause the watch says after the delete went out does
+    // not hold the text back (the watch would keep the delete alone).
+    @Test fun aPauseAfterTheFirstOfAUnitDoesNotHoldTheRest() = runBlocking {
+        NotificationSender.writer = { written += it.size; if (written.size == 1) NotificationGate.onManager("0x3D 11"); true }
+        val outcomes = WatchLink.notifications.sender.sendTogether(listOf(ByteArray(7), ByteArray(12))).await()
+        assertEquals(listOf(NotificationSender.Outcome.SENT, NotificationSender.Outcome.SENT), outcomes)
+        assertEquals(listOf(7, 12), written.toList())
+    }
+
+    @Test fun aUnitHeldBeforeItsFirstGoesOutWholeAfterTheStartCommand() {
+        NotificationGate.onManager("0x3D 11")
+        val unit = WatchLink.notifications.sender.sendTogether(listOf(ByteArray(7), ByteArray(12)))
+        Thread.sleep(100)
+        assertTrue(written.isEmpty())
+        NotificationGate.onManager("0x3D 02")
+        runBlocking { unit.await() }
+        assertEquals(listOf(7, 12), written.toList())
+    }
+
+    @Test fun aFailedFirstEndsTheUnit() = runBlocking {
+        NotificationSender.writer = { written += it.size; false }
+        val outcomes = WatchLink.notifications.sender.sendTogether(listOf(ByteArray(7), ByteArray(12))).await()
+        assertEquals(listOf(NotificationSender.Outcome.WRITE_FAILED), outcomes)
+        assertEquals(listOf(7), written.toList())
+    }
+
+    // A text held by a pause whose sender stopped waiting (the link ended) never goes out, also not after a later start
+    // command: it went out ahead of the next link's own delete before.
+    @Test fun aHeldTextWhoseSenderStoppedWaitingIsNeverWritten() {
+        NotificationGate.onManager("0x3D 11")
+        val held = NotificationSender.send(ByteArray(9))
+        val heldUnit = WatchLink.notifications.sender.sendTogether(listOf(ByteArray(7), ByteArray(12)))
+        Thread.sleep(50)
+        held.cancel()
+        heldUnit.cancel()
+        NotificationGate.onManager("0x3D 01")
+        assertEquals(NotificationSender.Outcome.SENT, runBlocking { NotificationSender.send(ByteArray(5)).await() })
+        Thread.sleep(50)
+        assertEquals(listOf(5), written.toList())
+    }
 }
