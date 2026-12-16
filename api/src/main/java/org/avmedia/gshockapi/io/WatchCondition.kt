@@ -1,16 +1,29 @@
 package org.avmedia.gshockapi.io
 
 /**
- * The flags of a DW-H5600 family `0x28` answer or notice (code byte first, so "b8" is frame position 8,
- * `28 05 20 00 00 FA 00 00 04 00`):
- * - b7: 1 or 2 when workouts (the activity log) wait ([WorkoutReadTrigger.FLAG_POSITION]);
+ * The DW-H5600 family `0x28` answer or notice, code byte first (so "b8" is frame position 8), for example
+ * `28 06 1E 00 00 FA 00 00 00 00`. Every byte, as the official app reads it:
+ * - b1: battery level, raw (the H5600 has 6 steps); low together with a low temperature, the official app holds back
+ *   writes and updates;
+ * - b2: temperature, signed, degrees Celsius;
+ * - b3: flash status, one bit per stored download not yet erased: 0x01 DST rules, 0x02 watch software, 0x04 map,
+ *   0x08 and 0x10 GPS chip firmware, 0x20 Bluetooth firmware, 0x40 swim firmware;
+ * - b4: 1 when the watch needs GPS ephemeris data;
+ * - b5, b6: MTU size, u16 little-endian;
+ * - b7: 1 or 2 when workouts (the activity log) wait, no difference made between the two ([WorkoutReadTrigger.FLAG_POSITION]);
  * - b8: bit 0x01 the time was changed on the watch, bit 0x02 the home city or DST was changed on the watch, bit 0x04 the
  *   watch asks not to be changed now (no automatic time or DST update while it is set);
  * - b9: bit 0x01 LifeLog data waits.
- * Each value is null when the frame is not a `0x28` or too short. Pure.
+ * Other bits of b8 and b9 and other values of b7 are not used. Each value is null when the frame is not a `0x28` or too
+ * short. Pure.
  */
 object WatchCondition {
     const val CODE = 0x28
+    const val BATTERY_POSITION = 1
+    const val TEMPERATURE_POSITION = 2
+    const val FLASH_POSITION = 3
+    const val EPHEMERIS_POSITION = 4
+    const val MTU_POSITION = 5
     const val ACTIVITY_POSITION = WorkoutReadTrigger.FLAG_POSITION
     const val CHANGE_POSITION = 8
     const val LIFELOG_POSITION = 9
@@ -19,8 +32,35 @@ object WatchCondition {
     const val NO_CHANGE = 0x04
     const val LIFELOG_WAITING = 0x01
 
+    /** Bits of [flashStatus]: a stored download of this kind is not erased yet. */
+    const val FLASH_DST_RULES = 0x01
+    const val FLASH_WATCH_SOFTWARE = 0x02
+    const val FLASH_MAP = 0x04
+    const val FLASH_GPS_FIRMWARE = 0x08 or 0x10
+    const val FLASH_BLUETOOTH_FIRMWARE = 0x20
+    const val FLASH_SWIM_FIRMWARE = 0x40
+
     private fun at(b: ByteArray?, i: Int): Int? =
         b?.takeIf { (it.firstOrNull()?.toInt()?.and(0xFF)) == CODE }?.getOrNull(i)?.toInt()?.and(0xFF)
+
+    /** The battery level as the watch sends it (b1), before scaling to percent. */
+    fun batteryRaw(b: ByteArray?): Int? = at(b, BATTERY_POSITION)
+
+    /** The temperature in degrees Celsius (b2, signed). */
+    fun temperature(b: ByteArray?): Int? = at(b, TEMPERATURE_POSITION)?.toByte()?.toInt()
+
+    /** The flash status bits (b3), see the FLASH_ constants. */
+    fun flashStatus(b: ByteArray?): Int? = at(b, FLASH_POSITION)
+
+    /** The watch needs GPS ephemeris data (b4 is 1). */
+    fun needsEphemeris(b: ByteArray?): Boolean? = at(b, EPHEMERIS_POSITION)?.let { it == 1 }
+
+    /** The MTU size (b5 and b6, u16 little-endian). */
+    fun mtu(b: ByteArray?): Int? {
+        val low = at(b, MTU_POSITION) ?: return null
+        val high = at(b, MTU_POSITION + 1) ?: return null
+        return low or (high shl 8)
+    }
 
     /** Workouts wait (b7 is 1 or 2). */
     fun activityWaiting(b: ByteArray?): Boolean? = at(b, ACTIVITY_POSITION)?.let { WorkoutReadTrigger.waiting(it) }

@@ -92,10 +92,17 @@ object WatchDataTap {
         emit(Read("notice", frame, conditionFlags(frame), code = WatchCondition.CODE, model = model, watch = watch))
     }
 
-    /** A workout read: the header, the data and lap blocks as read (each block whole), and the decoded session. */
-    internal fun workout(header: WorkoutHeader, data: List<ByteArray>, laps: List<ByteArray>, session: WorkoutSession, watch: String = "") {
+    /** A workout read: the header, the data, lap and one-minute lap blocks as read (each block whole), and the decoded session. */
+    internal fun workout(
+        header: WorkoutHeader,
+        data: List<ByteArray>,
+        laps: List<ByteArray>,
+        session: WorkoutSession,
+        watch: String = "",
+        minuteLaps: List<ByteArray> = emptyList(),
+    ) {
         if (!wanted()) return
-        emit(Read("workout", header.raw, session, mapOf("data" to concat(data), "laps" to concat(laps)), watch = watch))
+        emit(Read("workout", header.raw, session, mapOf("data" to concat(data), "laps" to concat(laps), "minuteLaps" to concat(minuteLaps)), watch = watch))
     }
 
     private fun concat(blocks: List<ByteArray>): ByteArray = blocks.fold(ByteArray(0)) { a, b -> a + b }

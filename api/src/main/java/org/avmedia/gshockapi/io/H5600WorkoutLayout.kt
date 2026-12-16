@@ -52,7 +52,11 @@ class WorkoutLayout(spec: String) {
     }
 }
 
-/** Sport to the layout family it is decoded with. Treadmill and motion sensor kinds follow running and walking (likely). */
+/**
+ * Sport to the layout family it is decoded with. Sports 2 and 3 (treadmill and motion sensor running) and 6 and 7
+ * (treadmill and motion sensor walking) have no known layout: the official app has no parser for them and drops such a
+ * workout. Decoding them with the running or walking layout is our guess, never seen from a watch ([isInferred]).
+ */
 object WorkoutSportFamily {
     const val RUNNING = 1
     const val TRAIL = 4
@@ -74,6 +78,6 @@ object WorkoutSportFamily {
         else -> null
     }
 
-    /** Sports whose layout is a guess from a related one. */
+    /** Sports whose layout is our guess from a related one (2, 3, 6, 7); their values may be off. */
     fun isInferred(sport: Int): Boolean = sport in setOf(2, 3, 6, 7)
 }

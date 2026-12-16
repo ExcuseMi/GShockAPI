@@ -269,10 +269,14 @@ class WorkoutTransfer(
         log("Workout read: slot $slot 1F ${data.size} data blocks")
         val laps = chain(h, CAT_LAPS, h.lapAddress, h.lapBytes) ?: throw Fail("workout in slot $slot: lap blocks could not be read")
         link.boundary()
-        // The one-minute walking laps (header offset 55) are read to keep the chain complete; they are not decoded yet.
+        // The one-minute walking laps (header offset 55); decoded for the walking family.
         val minute = chain(h, CAT_LAPS, h.minuteLapAddress, h.minuteLapBytes) ?: throw Fail("workout in slot $slot: minute lap blocks could not be read")
         log("Workout read: slot $slot 20 ${laps.size} lap blocks, ${minute.size} minute lap blocks")
-        return WorkoutSessionBuilder.build(slot, h, data, laps).also { WatchDataTap.workout(h, data, laps, it, watch) }
+        WorkoutSessionBuilder.inferredLine(slot, h)?.let { log(it) }
+        return WorkoutSessionBuilder.build(slot, h, data, laps, minute).also {
+            if (minute.isNotEmpty()) log(WorkoutSessionBuilder.minuteLapLine(slot, h, minute, it))
+            WatchDataTap.workout(h, data, laps, it, watch, minute)
+        }
     }
 
     /**

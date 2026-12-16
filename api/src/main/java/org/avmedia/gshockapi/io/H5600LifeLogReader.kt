@@ -703,6 +703,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val line = H5600HealthDecoder.sectionsLine(tags, condition, nights) + suffix
             Timber.i("H5600: %s", line)
             org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, line)
+            decoded.h5600?.body?.let { body ->
+                H5600BodyDecoder.logLines(body).forEach { org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, it) }
+            }
         }.onFailure { Timber.w(it, "H5600: the sections line failed") }
     }
 

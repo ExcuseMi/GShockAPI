@@ -7,7 +7,14 @@ import org.avmedia.gshockapi.model.WorkoutUnits
 
 /** Puts the decoded parts of one workout together. Pure. */
 object WorkoutSessionBuilder {
-    fun build(slot: Int, header: WorkoutHeader, dataBlocks: List<ByteArray>, lapBlocks: List<ByteArray>): WorkoutSession {
+    /** [minuteLapBlocks]: the one-minute lap chain (header offset 55); decoded for the walking family only. */
+    fun build(
+        slot: Int,
+        header: WorkoutHeader,
+        dataBlocks: List<ByteArray>,
+        lapBlocks: List<ByteArray>,
+        minuteLapBlocks: List<ByteArray> = emptyList(),
+    ): WorkoutSession {
         val warnings = ArrayList<String>()
         val sport = header.sport
         if (WorkoutSportFamily.of(sport) == null) warnings += "unknown sport code $sport"
@@ -18,6 +25,12 @@ object WorkoutSessionBuilder {
         val lapPayload = cut(WorkoutRecords.join(lapBlocks), header.lapBytes, "laps", warnings)
         val samples = WorkoutRecords.samples(sport, dataPayload)
         val laps = WorkoutRecords.laps(sport, lapPayload)
+        val minuteLaps =
+            if (WorkoutSportFamily.of(sport) == WorkoutSportFamily.WALKING && minuteLapBlocks.isNotEmpty()) {
+                WorkoutRecords.minuteLaps(cut(WorkoutRecords.join(minuteLapBlocks), header.minuteLapBytes, "minute laps", warnings))
+            } else {
+                emptyList()
+            }
         WorkoutRecords.sampleRecordSize(sport)?.let { if (dataPayload.size % it != 0) warnings += "data ends in a cut record" }
         WorkoutRecords.lapRecordSize(sport)?.let { if (lapPayload.size % it != 0) warnings += "laps end in a cut record" }
         return WorkoutSession(
@@ -34,7 +47,26 @@ object WorkoutSessionBuilder {
             samples = samples,
             unconfirmed = WorkoutUnits.UNCONFIRMED,
             warnings = warnings,
+            minuteLaps = minuteLaps,
         )
+    }
+
+    /**
+     * The log line for a workout whose layout is a guess (sport 2, 3, 6 or 7), with its raw header so a real one is
+     * noticed; null for any other sport.
+     */
+    fun inferredLine(slot: Int, header: WorkoutHeader): String? =
+        if (!WorkoutSportFamily.isInferred(header.sport)) {
+            null
+        } else {
+            "Workout read: slot $slot sport ${header.sport} has no known layout, decoded as its running or walking kind; header " +
+                header.raw.joinToString(" ") { "%02X".format(it) }
+        }
+
+    /** The log line with the byte count of the one-minute lap chain and the records cut from it (not the bytes). */
+    fun minuteLapLine(slot: Int, header: WorkoutHeader, minuteLapBlocks: List<ByteArray>, session: WorkoutSession): String {
+        val bytes = WorkoutRecords.join(minuteLapBlocks).size.toLong().coerceAtMost(header.minuteLapBytes.coerceAtLeast(0))
+        return "Workout read: slot $slot minute laps ${header.minuteLapBytes} bytes announced, $bytes read, ${session.minuteLaps.size} records"
     }
 
     /** Cuts the joined payload to the byte count the header announces; a shorter payload is kept and noted. */

@@ -239,6 +239,7 @@ object H5600HealthDecoder {
                         breathing = frameBody(stream, spans, TAG_BREATHING),
                         cardio = frameBody(stream, spans, TAG_CARDIO),
                         stairs = frameBody(stream, spans, TAG_STAIRS),
+                        zone = zone,
                     ).copy(cardioNow = H5600CurrentValues.cardio(currentStats, localTime.toLocalDate())),
                 heartRateSlots = heartRateSlots(stream, spans, utcTime, zone),
                 stepReminders = H5600CurrentValues.stepReminders(currentStats),

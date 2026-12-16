@@ -18,8 +18,11 @@ import java.time.ZoneOffset
  * Time zone: the watch keeps these times in UTC, like the LifeLog header and the 0x72 records (a BCD time followed
  * by the record's zone bytes). Every time is turned into the wall clock of the zone given to [decode].
  * The 0x5A start and end (hours and minutes at offsets 48 to 51) are UTC on the record's date; an end before the start
- * is on the next day. The night's date is the local date of its end. The zone byte (offset 3, quarter hours) held the
- * phone's offset; whether it holds daylight saving time is not known, so the zone given is used.
+ * is on the next day. The night's date is the local date of its end. The zone byte (offset 3, quarter hours) holds the
+ * phone's offset at the time of the record; the official app never uses this byte, local times come from the phone's
+ * zone for each instant, and so they do here. The byte after it (offset 4) is not used either.
+ * Around a clock change local times can repeat or skip an hour: stages are ordered by their seconds from the start and
+ * the night's length ([SleepNight.inBedMinutes]) is counted on the UTC times, never on the local ones.
  *
  * Night recovery in the 0x5A record (little-endian): 5 status 1..6, 6 level within it 0..100, 7 nervous system feedback
  * 1..5, 8 float nervous system charge, 12/13 heart rate and its usual value, 14/16 u16 beat interval and its usual value
@@ -86,7 +89,7 @@ object H5600SleepDecoder {
     ): Pair<LocalDateTime, List<SleepStage>>? {
         Bcd.dateTime(record, 0, withSeconds = true) ?: return null
         val buffer = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN)
-        val stages = mutableListOf<SleepStage>()
+        val stages = mutableListOf<Pair<Long, String>>()
         for (pair in 0 until STAGE_PAIRS) {
             val at = STAGE_START + pair * 8
             val seconds = buffer.getInt(at).toLong() and 0xFFFFFFFFL
@@ -100,9 +103,14 @@ object H5600SleepDecoder {
                     else -> null
                 }
             if (name == null || seconds > MAX_STAGE_SECONDS) continue
-            stages += SleepStage(local(start.plusSeconds(seconds), zone), name)
+            stages += seconds to name
         }
-        return if (stages.isEmpty()) null else local(start, zone) to stages.sortedBy { it.time }
+        // Ordered by the seconds from the start: in the autumn night the local hour 02:00 to 03:00 happens twice.
+        return if (stages.isEmpty()) {
+            null
+        } else {
+            local(start, zone) to stages.sortedBy { it.first }.map { (seconds, name) -> SleepStage(local(start.plusSeconds(seconds), zone), name) }
+        }
     }
 
     /** One 0x5A record and its start in UTC (null when it has none). */
@@ -142,6 +150,7 @@ object H5600SleepDecoder {
             rechargeLevel = u8(6)?.takeIf { it in 0..100 },
             fellAsleep = fellAsleep?.let { local(it, zone) },
             wokeUp = wokeUp?.let { local(it, zone) },
+            inBedMinutes = if (fellAsleep != null && wokeUp != null) java.time.Duration.between(fellAsleep, wokeUp).toMinutes().toInt() else null,
             totalSleepMinutes = minutes(34),
             deepMinutes = minutes(44),
             lightMinutes = minutes(46),

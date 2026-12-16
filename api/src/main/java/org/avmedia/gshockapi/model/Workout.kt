@@ -24,6 +24,8 @@ data class WorkoutSession(
     val unconfirmed: Map<String, String> = WorkoutUnits.UNCONFIRMED,
     /** Things that did not decode cleanly (cut records, unknown sport, a block chain that ended early). */
     val warnings: List<String> = emptyList(),
+    /** The one-minute laps of a walking workout, oldest first; empty for other sports. */
+    val minuteLaps: List<WorkoutLap> = emptyList(),
 )
 
 @Keep
@@ -127,6 +129,6 @@ object WorkoutUnits {
         "running form" to "units unknown, unconfirmed",
         "utcOffset" to "likely quarter hours, unconfirmed",
         "paused" to "1 is likely paused, unconfirmed",
-        "treadmill and motion sensor sports" to "decoded like running or walking, unconfirmed",
+        "treadmill and motion sensor sports" to "no known layout; decoded like running or walking (a guess), unconfirmed",
     )
 }

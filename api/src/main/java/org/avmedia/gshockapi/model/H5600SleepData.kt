@@ -28,7 +28,10 @@ data class SleepData(
 @Keep
 data class SleepNight(
     val date: LocalDate,
-    /** Time zone byte of the record in quarter hours (UTC-4 is -16); whether it holds daylight saving time is not known. */
+    /**
+     * Time zone byte of the record in quarter hours (UTC-4 is -16). The official app never uses this byte; local times
+     * come from the phone's zone.
+     */
     val zoneQuarterHours: Int?,
     val sleepScore: Int?,
     /** Night recovery status, 1 (very poor), 2 (poor), 3 (compromised), 4 (OK), 5 (good), 6 (very good). */
@@ -63,6 +66,11 @@ data class SleepNight(
     val tipSleep: Int? = null,
     val tipExercise: Int? = null,
     val tipVitality: Int? = null,
+    /**
+     * Minutes from [fellAsleep] to [wokeUp], counted on the watch's UTC times: right on a clock-change night, where the
+     * two local times are an hour off from the time that passed. Null when either time is missing.
+     */
+    val inBedMinutes: Int? = null,
 ) {
     /** True when the record holds nothing but "no data". */
     val isEmpty: Boolean
@@ -96,9 +104,18 @@ data class BodyReadings(
 @Keep
 data class Spo2Reading(val time: LocalDateTime, val percent: Int)
 
-/** UNCONFIRMED: only the time of a breathing exercise is read; its eight duration digits are kept as they come. */
+/**
+ * One breathing exercise: its start (phone's clock), its total time and the time spent in each of the watch's three
+ * zones ("optimal", "very good", "good"), seconds. A time the watch did not fill is null.
+ */
 @Keep
-data class BreathingSession(val time: LocalDateTime, val durationDigits: List<Int?>)
+data class BreathingSession(
+    val time: LocalDateTime,
+    val totalSeconds: Int? = null,
+    val optimalSeconds: Int? = null,
+    val veryGoodSeconds: Int? = null,
+    val goodSeconds: Int? = null,
+)
 
 /** Newest valid cardio status record. */
 @Keep
@@ -110,6 +127,9 @@ data class CardioStatus(
     val tolerance: Int?,
 )
 
-/** UNCONFIRMED: the two counts are read as floors up and floors down. */
+/**
+ * One stairs record. The official app does not use these records; the two counts are read as floors up and floors down
+ * by the order of the day values. Likely, not confirmed.
+ */
 @Keep
 data class StairsRecord(val time: LocalDateTime, val up: Int, val down: Int)

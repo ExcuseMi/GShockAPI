@@ -11,6 +11,8 @@ import java.time.LocalDateTime
 
 /** SpO2, breathing, cardio status and stairs records on synthetic bytes built from the documented shapes. */
 class H5600BodyDecoderTest {
+    private val brussels = java.time.ZoneId.of("Europe/Brussels")
+
     private fun bcd(value: Int): Byte = (((value / 10) shl 4) or (value % 10)).toByte()
 
     private fun stamp(r: ByteArray, second: Boolean) {
@@ -81,7 +83,65 @@ class H5600BodyDecoderTest {
         val sessions = H5600BodyDecoder.decode(null, r, null, null).breathingSessions
         assertEquals(1, sessions.size)
         assertEquals(LocalDateTime.of(2026, 11, 21, 7, 45), sessions[0].time)
-        assertEquals(listOf(1, 30), sessions[0].durationDigits.take(2))
+        assertEquals(90, sessions[0].totalSeconds)
+    }
+
+    private fun hex(s: String) = s.split(' ').filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test
+    fun readsTheBreathingTimesAndTurnsTheUtcStartIntoTheZone() {
+        val r = hex("26 07 01 22 30 08 03 00 01 10 00 50 00 40 00")
+        val s = H5600BodyDecoder.decode(null, r, null, null, zone = brussels).breathingSessions.single()
+        assertEquals(LocalDateTime.of(2026, 7, 2, 0, 30), s.time)
+        assertEquals(180, s.totalSeconds)
+        assertEquals(70, s.optimalSeconds)
+        assertEquals(50, s.veryGoodSeconds)
+        assertEquals(40, s.goodSeconds)
+    }
+
+    @Test
+    fun aBreathingTimeThatIsNotBcdIsNullAndTheRestKept() {
+        val r = hex("26 07 01 22 30 08 03 00 FF 10 00 50 00 40 00")
+        val s = H5600BodyDecoder.decode(null, r, null, null).breathingSessions.single()
+        assertNull(s.optimalSeconds)
+        assertEquals(180, s.totalSeconds)
+        assertEquals(50, s.veryGoodSeconds)
+        assertEquals(40, s.goodSeconds)
+        // Without a zone the time stays as the watch keeps it (UTC).
+        assertEquals(LocalDateTime.of(2026, 7, 1, 22, 30), s.time)
+    }
+
+    @Test
+    fun spo2AndStairsTimesAreTurnedIntoTheZoneAcrossAWinterDay() {
+        // 23:30 UTC on 2026-12-03 is 00:30 on 2026-12-04 in Brussels (winter time, UTC+1).
+        val spo2 = hex("26 12 03 23 30 04 60 00 00 00")
+        val stairs = ByteArray(12) { 0 }
+        stairs[0] = bcd(26); stairs[1] = bcd(12); stairs[2] = bcd(3); stairs[3] = bcd(23); stairs[4] = bcd(30); stairs[5] = bcd(15)
+        ByteBuffer.wrap(stairs).order(ByteOrder.LITTLE_ENDIAN).putShort(8, 2).putShort(10, 1)
+        val body = H5600BodyDecoder.decode(spo2, null, null, stairs, zone = brussels)
+        assertEquals(LocalDateTime.of(2026, 12, 4, 0, 30), body.spo2.single().time)
+        assertEquals(LocalDateTime.of(2026, 12, 4, 0, 30, 15), body.stairs.single().time)
+        assertEquals(2, body.stairs.single().up)
+        assertEquals(1, body.stairs.single().down)
+    }
+
+    @Test
+    fun oneLogLinePerRecordWithLocalTimesAndNoBytes() {
+        val breathing = hex("26 07 01 22 30 08 03 00 01 10 00 50 00 40 00")
+        val spo2 = hex("26 12 03 23 30 04 60 00 00 00")
+        val stairs = ByteArray(12) { 0 }
+        stairs[0] = bcd(26); stairs[1] = bcd(12); stairs[2] = bcd(3); stairs[3] = bcd(23); stairs[4] = bcd(30); stairs[5] = bcd(15)
+        ByteBuffer.wrap(stairs).order(ByteOrder.LITTLE_ENDIAN).putShort(8, 2).putShort(10, 1)
+        val lines = H5600BodyDecoder.logLines(H5600BodyDecoder.decode(spo2, breathing, null, stairs, zone = brussels))
+        assertEquals(
+            listOf(
+                "Blood oxygen: 2026-12-04 00:30, 96 %",
+                "Breathing: 2026-07-02 00:30, 3:00 total, optimal 1:10, very good 0:50, good 0:40",
+                "Stairs: 2026-12-04 00:30:15, up 2, down 1 (up and down likely, unconfirmed)",
+            ),
+            lines,
+        )
+        assertTrue(H5600BodyDecoder.logLines(H5600BodyDecoder.decode(null, null, null, null)).isEmpty())
     }
 
     @Test

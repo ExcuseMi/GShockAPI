@@ -7,11 +7,22 @@ import org.avmedia.gshockapi.model.Spo2Reading
 import org.avmedia.gshockapi.model.StairsRecord
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Decodes the LifeLog sections for blood oxygen (0x59), breathing exercises (0x58), cardio status (0x5B)
- * and stairs (0x57). Pure. The record shapes are read from the watch's own layout; which byte is which
- * inside a breathing record and the meaning of the two stairs counts are UNCONFIRMED.
+ * and stairs (0x57). Pure.
+ *
+ * Times: the watch keeps the times of the blood oxygen, breathing and stairs records in UTC, like the sleep records. Each
+ * is turned into the wall clock of the zone given to [decode], with that zone's offset at the instant. The zone byte after
+ * each time is not used (the official app ignores it too).
+ *
+ * Breathing record (15 bytes): 0..4 start (BCD year, month, day, hour, minute), 5 zone byte, 6/7 total time, 8/9 time in
+ * the "optimal" zone, 10/11 in the "very good" zone, 12/13 in the "good" zone (each BCD minutes and seconds), 14 not used.
+ *
+ * Stairs record (12 bytes): 0..5 BCD time with seconds, 6 zone byte, 7 not used, u16 at 8 and u16 at 10. The official app
+ * does not use these records; the two counts are read as up and down by the order of the day values, unconfirmed.
  */
 object H5600BodyDecoder {
     private const val SPO2_BYTES = 10
@@ -27,28 +38,59 @@ object H5600BodyDecoder {
         breathing: ByteArray?,
         cardio: ByteArray?,
         stairs: ByteArray?,
+        zone: ZoneId = ZoneOffset.UTC,
     ): BodyReadings =
         BodyReadings(
-            spo2 = records(spo2, SPO2_BYTES).mapNotNull { spo2Reading(it) }.sortedBy { it.time },
-            breathingSessions = records(breathing, BREATHING_BYTES).mapNotNull { breathingSession(it) }.sortedBy { it.time },
+            spo2 = records(spo2, SPO2_BYTES).mapNotNull { spo2Reading(it, zone) }.sortedBy { it.time },
+            breathingSessions = records(breathing, BREATHING_BYTES).mapNotNull { breathingSession(it, zone) }.sortedBy { it.time },
             cardio = records(cardio, CARDIO_BYTES).mapNotNull { cardioStatus(it) }.maxByOrNull { it.date },
-            stairs = records(stairs, STAIRS_BYTES).mapNotNull { stairsRecord(it) }.sortedBy { it.time },
+            stairs = records(stairs, STAIRS_BYTES).mapNotNull { stairsRecord(it, zone) }.sortedBy { it.time },
         )
+
+    /**
+     * One log line per decoded blood oxygen, breathing and stairs record (local times, values, never the raw bytes), as in
+     * "Breathing: 2026-12-16 23:54, 3:00 total, optimal 1:10, very good 0:50, good 0:40". Pure.
+     */
+    fun logLines(body: BodyReadings): List<String> {
+        fun at(t: java.time.LocalDateTime) = t.toLocalDate().toString() + " " + String.format(java.util.Locale.ROOT, "%02d:%02d", t.hour, t.minute)
+        fun ms(seconds: Int?) = seconds?.let { String.format(java.util.Locale.ROOT, "%d:%02d", it / 60, it % 60) } ?: "?"
+        return body.spo2.map { "Blood oxygen: ${at(it.time)}, ${it.percent} %" } +
+            body.breathingSessions.map {
+                "Breathing: ${at(it.time)}, ${ms(it.totalSeconds)} total, optimal ${ms(it.optimalSeconds)}, " +
+                    "very good ${ms(it.veryGoodSeconds)}, good ${ms(it.goodSeconds)}"
+            } +
+            body.stairs.map {
+                "Stairs: ${at(it.time)}:${String.format(java.util.Locale.ROOT, "%02d", it.time.second)}, up ${it.up}, down ${it.down} (up and down likely, unconfirmed)"
+            }
+    }
 
     private fun records(
         body: ByteArray?,
         size: Int,
     ): List<ByteArray> = if (body == null) emptyList() else (0 until body.size / size).map { body.copyOfRange(it * size, (it + 1) * size) }
 
-    private fun spo2Reading(record: ByteArray): Spo2Reading? {
+    private fun spo2Reading(record: ByteArray, zone: ZoneId): Spo2Reading? {
         val time = Bcd.dateTime(record, 0) ?: return null
         val percent = Bcd.validU8(record[6])?.takeIf { it in 50..100 } ?: return null
-        return Spo2Reading(time, percent)
+        return Spo2Reading(H5600SleepDecoder.local(time, zone), percent)
     }
 
-    private fun breathingSession(record: ByteArray): BreathingSession? {
+    private fun breathingSession(record: ByteArray, zone: ZoneId): BreathingSession? {
         val time = Bcd.dateTime(record, 0) ?: return null
-        return BreathingSession(time, (6 until 14).map { Bcd.byte(record[it]) })
+        return BreathingSession(
+            time = H5600SleepDecoder.local(time, zone),
+            totalSeconds = minutesSeconds(record, 6),
+            optimalSeconds = minutesSeconds(record, 8),
+            veryGoodSeconds = minutesSeconds(record, 10),
+            goodSeconds = minutesSeconds(record, 12),
+        )
+    }
+
+    /** BCD minutes and seconds at [at] as seconds; null when a byte is not BCD or the seconds are above 59. */
+    private fun minutesSeconds(record: ByteArray, at: Int): Int? {
+        val minutes = Bcd.byte(record[at]) ?: return null
+        val seconds = Bcd.byte(record[at + 1])?.takeIf { it < 60 } ?: return null
+        return minutes * 60 + seconds
     }
 
     private fun cardioStatus(record: ByteArray): CardioStatus? {
@@ -72,8 +114,8 @@ object H5600BodyDecoder {
         return if (empty) null else status
     }
 
-    private fun stairsRecord(record: ByteArray): StairsRecord? {
-        val time = Bcd.dateTime(record, 0, withSeconds = true) ?: return null
+    private fun stairsRecord(record: ByteArray, zone: ZoneId): StairsRecord? {
+        val time = Bcd.dateTime(record, 0, withSeconds = true)?.let { H5600SleepDecoder.local(it, zone) } ?: return null
         val buffer = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN)
         val up = (buffer.getShort(8).toInt() and 0xFFFF).takeIf { it < 0xFFFE } ?: return null
         val down = (buffer.getShort(10).toInt() and 0xFFFF).takeIf { it < 0xFFFE } ?: return null
