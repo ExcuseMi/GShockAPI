@@ -55,6 +55,23 @@ object WatchQuiet {
     /** [left] safely. */
     fun leftOut(address: String, what: String) { runCatching { left(address, what) } }
 
+    /** The connection setup of each link, by its key: [holdEnded] reaches it. Weak, so a closed link is not kept. */
+    private val setups = java.util.concurrent.ConcurrentHashMap<String, java.lang.ref.WeakReference<org.avmedia.gshockapi.casio.ConnectionSetup>>()
+
+    /** The link of [address] has [setup] (a later link of the same key takes its place). */
+    internal fun register(address: String, setup: org.avmedia.gshockapi.casio.ConnectionSetup) {
+        setups.values.removeIf { it.get() == null }
+        setups[address.uppercase()] = java.lang.ref.WeakReference(setup)
+    }
+
+    /**
+     * The app ended its hold of the watch [address] (a clear `0x28`, or its safety net let the bit go): a connection
+     * setup held for it starts now ([org.avmedia.gshockapi.casio.ConnectionSetup.onHoldEnded]).
+     */
+    fun holdEnded(address: String) {
+        runCatching { setups[address.uppercase()]?.get()?.onHoldEnded() }
+    }
+
     /** Whether the running coroutine goes through a busy watch ([Through]). */
     suspend fun through(): Boolean = coroutineContext[Through] != null
 }

@@ -26,7 +26,11 @@ class HeldSetupTest {
 
     private val links = testLinks()
 
-    @After fun tearDown() { WatchQuiet.busy = { false } }
+    @After fun tearDown() {
+        WatchQuiet.busy = { false }
+        WatchQuiet.setupHeld = { WatchQuiet.busy(it) }
+        WatchQuiet.verdict = { _, f -> org.avmedia.gshockapi.io.WatchCondition.noChange(f) == true }
+    }
 
     private fun answer(link: WatchLink, hex: String) =
         link.onNotification(CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID, SingleWatchLink.parseHex(hex))
@@ -129,6 +133,130 @@ class HeldSetupTest {
         quiet.connection.setup.reset()
         quiet.dispatcher.onReceived(kind(0).removePrefix("0x"))
         waitUntil("0x11 asked without an 0x28 answer", 15_000) { "w 11" in gatt2.writes() }
+    }
+
+    /**
+     * A bit that stays set past the app's safety net (a long workout): the app's verdict lets it go, so a new link's
+     * set first 0x28 does not hold the setup.
+     */
+    @Test fun aSetBitTheAppLetGoDoesNotHoldANewLink(): Unit = runBlocking {
+        WatchQuiet.verdict = { _, _ -> false }
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H6", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.firstConditionWaitMs = 60_000L
+        setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        watchSends(link, "0x28 05 20 00 00 FA 00 00 04 00")
+        waitUntil("0x11 asked") { "w 11" in gatt.writes() }
+        assertFalse(setup.isHeld())
+        assertTrue(TestLog.recentEvents().any { it.endsWith("let go by the app (safety net): the connection setup starts") })
+    }
+
+    /** Held with the bit still set, then the app's safety net lets it go (no clear 0x28 ever comes): the hold's end starts the setup. */
+    @Test fun theEndOfTheAppsHoldStartsAHeldSetup(): Unit = runBlocking {
+        var held = true
+        WatchQuiet.setupHeld = { it == "H7" && held }
+        WatchQuiet.verdict = { _, _ -> held }
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H7", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        watchSends(link, "0x28 05 20 00 00 FA 00 00 04 00")
+        Thread.sleep(100)
+        assertTrue(setup.isHeld())
+        WatchQuiet.holdEnded("H7")
+        assertTrue("still held while the app holds", setup.isHeld())
+        held = false
+        WatchQuiet.holdEnded("H7")
+        waitUntil("0x11 asked") { "w 11" in gatt.writes() }
+        assertFalse(setup.isHeld())
+        WatchQuiet.holdEnded("H7")
+        Thread.sleep(100)
+        assertEquals("started once", 1, gatt.writes().count { it.startsWith("w 11") })
+    }
+
+    /** A clear 0x28 while a LifeLog transfer runs does not start the setup mid-transfer: it starts when the transfer ends. */
+    @Test fun aClear0x28DuringATransferDefersTheHeldSetup(): Unit = runBlocking {
+        var transfer = false
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H8", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.firstConditionWaitMs = 60_000L
+        setup.busy = { transfer }
+        setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        transfer = true
+        watchSends(link, "0x28 05 20 00 00 FA 00 00 00 00")
+        Thread.sleep(150)
+        assertFalse("no 0x11 during the transfer", "w 11" in gatt.writes())
+        assertFalse(setup.isRunning())
+        transfer = false
+        setup.onTransferEnded()
+        waitUntil("0x28 asked again") { gatt.writes().count { it == "w 28" } >= 2 }
+        watchSends(link, "0x28 05 20 00 00 FA 00 00 00 00")
+        waitUntil("0x11 asked") { "w 11" in gatt.writes() }
+    }
+
+    /** A known busy watch whose 0x28 answer got lost: it is read once more after a few seconds, not again. */
+    @Test fun aLostAnswerOfAKnownBusyWatchIsReadOnceMore(): Unit = runBlocking {
+        WatchQuiet.setupHeld = { it == "H9" }
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H9", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.heldRereadMs = 100L
+        setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        // The unanswered request holds the link's queue until its own timeout; the read once more goes after it.
+        waitUntil("0x28 asked again", 15_000) { gatt.writes().count { it == "w 28" } >= 2 }
+        Thread.sleep(400)
+        assertEquals("once more only", 2, gatt.writes().count { it == "w 28" })
+        assertTrue(setup.isHeld())
+
+        // An answer in time: no second read.
+        val gatt2 = FakeGatt()
+        WatchQuiet.setupHeld = { it == "H10" }
+        val link2 = readyLink(links, "H10", gatt2).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        link2.connection.setup.heldRereadMs = 300L
+        link2.connection.setup.reset()
+        link2.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x28 asked") { "w 28" in gatt2.writes() }
+        watchSends(link2, "0x28 05 20 00 00 FA 00 00 04 00")
+        Thread.sleep(600)
+        assertEquals(1, gatt2.writes().count { it == "w 28" })
+    }
+
+    /** The first 0x28 answer and the fallback timer: the setup starts once, and the timer is cancelled by the answer. */
+    @Test fun theFallbackTimerAndTheFirstAnswerStartTheSetupOnce(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H11", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.firstConditionWaitMs = 150L
+        setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        watchSends(link, "0x28 05 20 00 00 FA 00 00 00 00")
+        waitUntil("0x11 asked") { "w 11" in gatt.writes() }
+        Thread.sleep(400)
+        assertEquals(1, gatt.writes().count { it.startsWith("w 11") })
+        assertFalse(TestLog.recentEvents().any { it.contains("no 0x28 answer in 150 ms") })
+        // Both at once from many threads: still one start.
+        repeat(20) {
+            val g = FakeGatt()
+            val l = readyLink(links, "H12-$it", g).also { x -> x.watchInfo.setNameAndModel("CASIO DW-H5600") }
+            l.connection.setup.firstConditionWaitMs = 20L
+            l.connection.setup.reset()
+            l.dispatcher.onReceived(kind(0).removePrefix("0x"))
+            waitUntil("0x28 asked") { "w 28" in g.writes() }
+            Thread.sleep(18)
+            watchSends(l, "0x28 05 20 00 00 FA 00 00 00 00")
+            Thread.sleep(150)
+            assertEquals("one setup start", 1, g.writes().count { w -> w.startsWith("w 11") })
+        }
     }
 
     @Test fun theHeldSetupReadsTheBusyBit() {

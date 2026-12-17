@@ -210,6 +210,9 @@ class WatchLink internal constructor(
         connection.setup.timeWhenAsked = { org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks(key) }
         // A watch busy when its link came: the setup's writes wait for a clear 0x28 ([org.avmedia.gshockapi.io.WatchQuiet]).
         connection.setup.watchBusy = { org.avmedia.gshockapi.io.WatchQuiet.setupHeld(key) }
+        // A held setup's 0x28: the app's verdict (its safety net counts), and the end of the app's hold starts it.
+        connection.setup.busyAfter = { frame -> org.avmedia.gshockapi.io.WatchQuiet.busyAfter(key, frame) }
+        org.avmedia.gshockapi.io.WatchQuiet.register(key, connection.setup)
         // The end of the setup writes this watch's own time and DST values.
         // [then] runs once the write ended (written or given up): the setup's 0x28 read after the time.
         connection.setup.timeWriter = { then ->
