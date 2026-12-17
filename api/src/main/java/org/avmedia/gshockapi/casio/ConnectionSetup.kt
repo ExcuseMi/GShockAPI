@@ -164,7 +164,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      * A LifeLog or workout transfer ended: run the setup that was deferred while it was active.
      * Chosen over running the setup first: the transfer already holds the exchange lock when the `0x10` answer arrives.
      */
-    fun onTransferEnded() {
+    fun onTransferEnded(): Unit = synchronized(lock) {
         if (busy()) return
         val data = deferredKind
         if (data != null) {
@@ -289,6 +289,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         val link = linkNumber
         if (runCatching { watchBusy() }.getOrDefault(false)) {
             // No 0x11, 0x23 or other write into a busy watch: only its 0x28 is read, the setup runs once it is clear.
+            // Asking may have ended the hold (the app's safety net) and started the setup already ([onHoldEnded]).
+            if (heldKind == null) return
             ConnectionKeepAlive.log("Connection kind $kind: the watch was busy (0x28 b8 bit 04 or reason 4) when its link ended; setup writes wait, only 0x28 is read")
             keepAlive.writer.request(CODE_CONDITION)
             val answers = heldAnswers
@@ -304,6 +306,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             }
             return
         }
+        // Asking may have ended the hold (the app's safety net) and started the setup already ([onHoldEnded]).
+        if (heldKind == null) return
         // Not known busy: the link's first 0x28 still comes before any write, so a watch that went into a measurement
         // screen meanwhile gets none ([on28]). Without an answer in time the setup starts as before.
         step = Step.WAIT_FIRST_28

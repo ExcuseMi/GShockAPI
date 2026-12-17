@@ -179,6 +179,29 @@ class HeldSetupTest {
         assertEquals("started once", 1, gatt.writes().count { it.startsWith("w 11") })
     }
 
+    /**
+     * Asking whether the watch is busy at the kind answer lets the app's safety net end its hold, and that end starts
+     * the held setup at once (from inside the ask): the kind answer then leaves the started setup alone.
+     */
+    @Test fun aHoldThatEndsWhileTheKindAnswerAsksStartsTheSetupOnce(): Unit = runBlocking {
+        var asked = 0
+        WatchQuiet.setupHeld = { a -> if (a != "H11") false else { asked++; if (asked == 1) WatchQuiet.holdEnded("H11"); false } }
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H11", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.firstConditionWaitMs = 60_000L
+        setup.reset()
+        TestLog.clear()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("0x11 asked") { "w 11" in gatt.writes() }
+        assertFalse(setup.isHeld())
+        assertTrue(setup.isRunning())
+        assertFalse("not turned back into the first 0x28 wait", TestLog.recentEvents().any { it.contains("0x28 read first, the setup starts from its answer") })
+        // The started setup goes on with the watch's answers.
+        watchSends(link, "0x11 00 00 00 00 04 00 00 00 00 00 00")
+        waitUntil("0x11 written back") { TestLog.recentEvents().any { it.endsWith("0x11 written with bit 2 of byte 4 cleared") } }
+    }
+
     /** A clear 0x28 while a LifeLog transfer runs does not start the setup mid-transfer: it starts when the transfer ends. */
     @Test fun aClear0x28DuringATransferDefersTheHeldSetup(): Unit = runBlocking {
         var transfer = false
