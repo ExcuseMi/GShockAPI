@@ -49,8 +49,9 @@ class H5600SmallSettingsTest {
         val out = s.encode(timer, 5)!!
         assertArrayEquals(hex("18 00 0A 00 00 05 00 00 00 00 00 00 00 00 00"), out)
         assertEquals(setOf(5), s.touched)
-        assertNull(s.encode(timer, 11))
-        assertNull(s.encode(timer, 0))
+        assertEquals(20, s.decode(s.encode(timer, 20)!!))
+        assertNull(s.encode(timer, 21))
+        assertNull(s.encode(timer, 1))
         // The timer stays as it was.
         assertEquals(600, setting(Keys.COUNTDOWN_TIMER).decode(out))
     }

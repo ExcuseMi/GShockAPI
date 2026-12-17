@@ -159,9 +159,9 @@ class H5600SettingsTest {
             { f, v -> if (f.size >= 10 && StepGoalCodec.parse(f) != null && v as Int in 0..100000) putLe(f, 6, 3, v) else null }, steps + listOf(targets), listOf(0, 1000, 100000, 100001, -1)),
         Oracle(Keys.MONTHLY_RUN_TIME, setOf(9, 10), { f -> if (f.size >= 11 && StepGoalCodec.parse(f) != null) le(f, 9, 2) else null },
             { f, v -> if (f.size >= 11 && StepGoalCodec.parse(f) != null && v as Int in 0..60000) putLe(f, 9, 2, v) else null }, steps + listOf(targets), listOf(0, 600, 60000, 60001)),
-        // Breathing length: byte 5 of the timer frame, written 1 to 10.
+        // Breathing length: byte 5 of the timer frame, written 2 to 20.
         Oracle(Keys.BREATHING_MINUTES, setOf(5), { f -> if (f.size >= 6 && f[0] == 0x18.toByte()) f[5].toInt() and 0xFF else null },
-            { f, v -> if (f.size >= 6 && f[0] == 0x18.toByte() && v as Int in 1..10) f.copyOf().also { it[5] = v.toByte() } else null }, timers, listOf(0, 1, 3, 10, 11)),
+            { f, v -> if (f.size >= 6 && f[0] == 0x18.toByte() && v as Int in 2..20) f.copyOf().also { it[5] = v.toByte() } else null }, timers, listOf(1, 2, 3, 20, 21)),
         Oracle(Keys.SMART_ALARM_ON, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.on }, { f, v -> SmartAlarmCodec.withOn(f, v as Boolean) }, smart, listOf(true, false)),
         Oracle(Keys.SMART_ALARM_SNOOZE, SmartAlarmCodec.FLAG_BYTES, { f -> SmartAlarmCodec.parse(f)?.snooze }, { f, v -> SmartAlarmCodec.withSnooze(f, v as Boolean) }, smart, listOf(true, false)),
         Oracle(Keys.SMART_ALARM_TIME, SmartAlarmCodec.TIME_BYTES, { f -> SmartAlarmCodec.parse(f)?.let { TimeOfDay(it.hour, it.minute) } },
