@@ -115,7 +115,7 @@
       "valid_with": ["steps.goal"], "verified": false,
       "note": "Monthly running goal, time in minutes (whole hours times 60, as the vendor app writes it). Checked on a GBX-H5600." },
     { "key": "breathing.duration_min", "type": "uint", "code": "0x18", "byte": 5, "min_length": 6, "min": 2, "max": 20, "range_on_read": false, "verified": false,
-      "note": "Breathing exercise length in minutes, in the timer frame (the vendor app writes this byte only). Read 3 on the GBX-H5600; 2 to 20 in 1-minute steps, as in the manual (module 3516) and the official app's picker. Checked on a GBX-H5600." },
+      "note": "Breathing exercise length in minutes, in the timer frame (only this byte is written). Read 3 on the GBX-H5600; 2 to 20 in 1-minute steps, as in the manual (module 3516). Checked on a GBX-H5600." },
     { "key": "smart_alarm.on", "type": "bool", "code": "0x50", "byte": 3, "mask": "0x01", "min_length": 5, "clear_when_false": "0x02", "valid_with": ["smart_alarm.time"],
       "note": "Off also clears the snooze bit." },
     { "key": "smart_alarm.snooze", "type": "bool", "code": "0x50", "byte": 3, "mask": "0x02", "min_length": 5, "requires": "smart_alarm.on", "valid_with": ["smart_alarm.time"],
