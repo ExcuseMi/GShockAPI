@@ -34,7 +34,12 @@ import org.junit.rules.Timeout
 private class StallingWatch(
     private val confirmHeader: Boolean,
     private val notReady: List<List<Int>> = emptyList(),
+    /** Set to the time each `0x28` comes at while it is handed on, and to [LATER] after it ([WatchQuiet.clock] in a test). */
+    private val conditionClock: java.util.concurrent.atomic.AtomicLong? = null,
 ) : WatchTransport {
+    /** The times the `0x28` answers came at ([conditionClock]). */
+    val conditionTimes = java.util.concurrent.CopyOnWriteArrayList<Long>()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val starts = AtomicInteger()
     val polls = AtomicInteger()
@@ -74,7 +79,15 @@ private class StallingWatch(
         val f = frame.map { it.toInt() and 0xFF }
         when (channel) {
             WatchChannel.READ_REQUEST -> later {
-                status(if (f[0] == 0x28) listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0, 0) else listOf(f[0], 0x40, 0x1F) + List(17) { 0 })
+                if (f[0] == 0x28 && conditionClock != null) {
+                    val at = 100L + conditionTimes.size
+                    conditionTimes += at
+                    conditionClock.set(at)
+                    status(listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0, 0))
+                    conditionClock.set(LATER)
+                } else {
+                    status(if (f[0] == 0x28) listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0, 0) else listOf(f[0], 0x40, 0x1F) + List(17) { 0 })
+                }
             }
             WatchChannel.DATA_REQUEST -> when {
                 f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF -> if (sixSeen >= 2) {
@@ -109,6 +122,7 @@ private class StallingWatch(
     companion object {
         const val EVENT_MS = 5L
         const val HEADER = 20
+        const val LATER = 9_999L
     }
 }
 
@@ -210,6 +224,27 @@ class LifeLogStallTest {
         assertTrue("the read says it stopped early", data.stoppedEarly)
         assertEquals("what was confirmed is not asked for again", 1, watch.starts.get())
         assertTrue("the read took $seconds s", seconds < 10.0)
+    }
+
+    /** The LifeLog read's `0x28` keeps the time it came ([WatchQuiet.clock]) in the copy passed on at the read's end. */
+    @Test fun theConditionPassedOnKeepsTheTimeItCame() = runBlocking {
+        val clock = java.util.concurrent.atomic.AtomicLong(1L)
+        val savedClock = WatchQuiet.clock
+        val got = java.util.concurrent.CopyOnWriteArrayList<WatchDataTap.Read>()
+        WatchQuiet.clock = { clock.get() }
+        WatchDataTap.sink = { got += it }
+        try {
+            val watch = StallingWatch(confirmHeader = true, conditionClock = clock)
+            WatchLink.queue = WatchQueue(transport = watch, readTimeoutMs = 2_000)
+            assertNotNull(withTimeout(30_000) { H5600HealthIO.request(peek = true) }.h5600)
+            val condition = got.single { it.kind == "condition" }
+            assertTrue("a 0x28 came: ${watch.conditionTimes}", watch.conditionTimes.isNotEmpty())
+            assertEquals("the time of the last 0x28 the read took, not of the copy", watch.conditionTimes.last(), condition.at)
+            assertEquals("the other parts are copied later", StallingWatch.LATER, got.first { it.kind == "lifelog" }.at)
+        } finally {
+            WatchQuiet.clock = savedClock
+            WatchDataTap.sink = null
+        }
     }
 
     @Test fun aStreamThatStopsBeforeAnyConfirmIsTriedAgainAndEndsWithoutData() = runBlocking {

@@ -90,7 +90,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
          * Whether a read of [address] whose setup read [condition] (`0x28`) ends before START: the app's verdict on it
          * ([WatchQuiet.verdict], its safety net included), unless [through].
          */
-        internal fun measuring(address: String, condition: ByteArray?, through: Boolean, at: Long = System.currentTimeMillis()): Boolean =
+        internal fun measuring(address: String, condition: ByteArray?, through: Boolean, at: Long = WatchQuiet.now()): Boolean =
             !through && WatchQuiet.busyAfter(address, condition, at)
 
         /**
@@ -196,7 +196,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val finished = CompletableDeferred<Unit>()
         var watchCondition: ByteArray? = null
 
-        /** When [watchCondition] came: a copy of it passed on later is no newer than an `0x28` after it. */
+        /** When [watchCondition] came ([WatchQuiet.clock]): a copy of it passed on later is no newer than an `0x28` after it. */
         var watchConditionAt = 0L
         var bulkCount = 0
         var silent = false
@@ -1078,7 +1078,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         Timber.i("H5600: STATUS <- ${hex(bytes, HEX_PREVIEW_BYTES)}")
                         if (bytes.firstOrNull() == WATCH_CONDITION_COMMAND.toByte()) {
                             transfer.watchCondition = bytes
-                            transfer.watchConditionAt = System.currentTimeMillis()
+                            transfer.watchConditionAt = WatchQuiet.now()
                         }
                         transfer.setupReplies.trySend(bytes)
                     }

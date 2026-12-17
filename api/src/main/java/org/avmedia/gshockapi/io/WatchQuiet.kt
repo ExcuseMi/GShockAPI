@@ -29,6 +29,15 @@ object WatchQuiet {
      */
     @Volatile var verdict: (address: String, frame: ByteArray?, at: Long) -> Boolean = { _, f, _ -> WatchCondition.noChange(f) == true }
 
+    /**
+     * The clock of the times an `0x28` came ([verdict]'s `at`, [WatchDataTap.Read.at]): monotonic milliseconds, so a
+     * step of the phone's clock changes no order. The app may set its own and must compare with the same one.
+     */
+    @Volatile var clock: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    /** [clock] now. */
+    fun now(): Long = runCatching(clock).getOrElse { System.nanoTime() / 1_000_000 }
+
     /** Work of [address] left out while busy ([LIFELOG], [WORKOUTS]): the app runs it when the watch is free. */
     @Volatile var left: (address: String, what: String) -> Unit = { _, _ -> }
 
@@ -51,7 +60,7 @@ object WatchQuiet {
     suspend fun holdsNow(address: String, code: Int): Boolean = holds(address, code, coroutineContext[Through])
 
     /** [verdict] safely: an app hook that fails counts as not busy. */
-    fun busyAfter(address: String, frame: ByteArray?, at: Long = System.currentTimeMillis()): Boolean =
+    fun busyAfter(address: String, frame: ByteArray?, at: Long = now()): Boolean =
         runCatching { verdict(address, frame, at) }.getOrDefault(false)
 
     /** [left] safely. */

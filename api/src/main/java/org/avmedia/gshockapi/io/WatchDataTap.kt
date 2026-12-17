@@ -19,7 +19,8 @@ object WatchDataTap {
      * name (a LifeLog section by its tag, "0x53"), the [decoded] result as the library made it, the request [code] of a
      * setting read, the watch's [model] name ("" when unknown) and the key of its link [watch] (its address; "" when
      * not known), so two watches of one model stay apart. [at]: when the watch sent [raw] (a copy made later, the
-     * LifeLog read's `0x28`, keeps the time it came), so a newer `0x28` is told from an older one.
+     * LifeLog read's `0x28`, keeps the time it came), so a newer `0x28` is told from an older one; on
+     * [WatchQuiet.clock], not the wall clock.
      */
     class Read(
         val kind: String,
@@ -29,7 +30,7 @@ object WatchDataTap {
         val code: Int? = null,
         val model: String = "",
         val watch: String = "",
-        val at: Long = System.currentTimeMillis(),
+        val at: Long = WatchQuiet.now(),
     )
 
     @Volatile
@@ -62,7 +63,7 @@ object WatchDataTap {
      */
     internal fun lifeLog(
         model: String, watch: String, notifications: List<ByteArray>, announced: Map<Int, Int>, condition: ByteArray?, decoded: StepCounterData,
-        conditionAt: Long = System.currentTimeMillis(),
+        conditionAt: Long = WatchQuiet.now(),
     ) {
         if (!wanted()) return
         runCatching {
