@@ -86,7 +86,7 @@ private class StreamingWatch(private val blocks: Int, private val onAck: (Int) -
         val f = frame.map { it.toInt() and 0xFF }
         when (channel) {
             WatchChannel.READ_REQUEST -> later {
-                status(if (f[0] == 0x28) listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0x04, 0) else listOf(f[0], 0x40, 0x1F) + List(17) { 0 })
+                status(if (f[0] == 0x28) listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0, 0) else listOf(f[0], 0x40, 0x1F) + List(17) { 0 })
             }
             WatchChannel.DATA_REQUEST -> when {
                 f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF -> if (sixSeen >= 2) later { drsp(0x00, 0x2E, 0x01, (blocks * 19) and 0xFF, (blocks * 19) shr 8, 0) }

@@ -24,8 +24,8 @@ import org.junit.Test
 
 /** Two real `0x28` answers: no workout waiting, and index 6 = 1 (workout waiting). */
 private fun frame(hex: String): ByteArray = hex.split(" ").map { it.toInt(16).toByte() }.toByteArray()
-private val NO_WORKOUT = frame("28 06 18 00 00 FA 00 00 04 00")
-private val WORKOUT_WAITING = frame("28 06 17 00 00 FA 00 01 04 00")
+private val NO_WORKOUT = frame("28 06 18 00 00 FA 00 00 00 00")
+private val WORKOUT_WAITING = frame("28 06 17 00 00 FA 00 01 00 00")
 private val WORKOUT_WAITING_LATER = frame("28 06 17 00 00 FA 00 01 00 00")
 
 /**
@@ -130,6 +130,25 @@ class LifeLogWorkoutsFirstTest {
         assertTrue(watch.events.toString(), watch.events.none { it == "START (workout pending)" })
         assertTrue(lines.toString(), lines.none { it.contains("LifeLog attempt 1 of") })
         assertTrue(lines.toString(), lines.any { it.contains("0x28 index 6 is 1, the waiting workouts are read first") })
+    }
+
+    /** A watch in a measurement or exercise screen (b8 bit 04): no workouts, no START, the read is for when it frees. */
+    @Test fun aMeasuringWatchGetsNoStart() {
+        val (watch, lines) = run(frame("28 06 17 00 00 FA 00 01 04 00"))
+        assertTrue(watch.events.toString(), watch.events.none { it.startsWith("START") || it == "workouts read" })
+        assertTrue(lines.toString(), lines.any { it.contains("LifeLog read ended before START: the watch is in a measurement or exercise screen") })
+    }
+
+    /** Known busy before the read (its last 0x28): not even the setup's reads go out. */
+    @Test fun aWatchKnownBusyIsNotAskedAtAll() {
+        WatchQuiet.busy = { true }
+        try {
+            val (watch, lines) = run(NO_WORKOUT)
+            assertTrue(watch.events.toString(), watch.events.none { it.startsWith("START") })
+            assertTrue(lines.toString(), lines.any { it.contains("LifeLog read not started: the watch is in a measurement or exercise screen") })
+        } finally {
+            WatchQuiet.busy = { false }
+        }
     }
 
     @Test fun withoutTheFlagNoWorkoutReadRunsBeforeTheLifeLog() {

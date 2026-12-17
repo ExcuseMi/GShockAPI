@@ -41,7 +41,11 @@ class LinkDispatcher internal constructor(private val link: WatchLink) {
         val bytes = runCatching { org.avmedia.gshockapi.io.h5600Bytes(data) }.getOrNull() ?: return
         if (bytes.size <= org.avmedia.gshockapi.io.WatchCondition.LIFELOG_POSITION || bytes[0] != org.avmedia.gshockapi.io.WatchCondition.CODE.toByte()) return
         if (org.avmedia.gshockapi.io.H5600WorkoutReader.channelOf(source, data) != org.avmedia.gshockapi.io.H5600Channel.STATUS) return
-        if (!link.conditions.unasked()) return
+        if (!link.conditions.unasked()) {
+            // An answer to a read of ours (the connection setup's, the LifeLog setup's): copied too, the busy flag is in it.
+            org.avmedia.gshockapi.io.WatchDataTap.answer(link.watchInfo.name, link.key, bytes)
+            return
+        }
         ConnectionKeepAlive.log("0x28 from the watch, unasked: ${org.avmedia.gshockapi.io.WatchCondition.bytesLine(bytes)}")
         org.avmedia.gshockapi.io.WatchDataTap.notice(link.watchInfo.name, link.key, bytes)
     }

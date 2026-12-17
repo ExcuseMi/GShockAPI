@@ -90,7 +90,7 @@ object DisconnectReason {
     }
 
     fun text(status: Int): String = "status 0x%02X, ".format(status) + when (status) {
-        0x00 -> "ended as this app asked"
+        0x00 -> "no reason given by the phone (this app's own disconnect, or the phone's Bluetooth ended it)"
         0x08 -> "supervision timeout: nothing heard from the watch for the link's timeout (out of range, or it went silent)"
         0x13 -> "the watch ended the connection"
         0x14 -> "the watch ended the connection (low resources)"

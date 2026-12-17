@@ -92,6 +92,12 @@ object WatchDataTap {
         emit(Read("notice", frame, conditionFlags(frame), code = WatchCondition.CODE, model = model, watch = watch))
     }
 
+    /** A `0x28` that answered a read of the link (the connection or LifeLog setup's): kind "answer", code first. */
+    internal fun answer(model: String, watch: String, frame: ByteArray) {
+        if (!wanted() || frame.isEmpty()) return
+        emit(Read("answer", frame, conditionFlags(frame), code = WatchCondition.CODE, model = model, watch = watch))
+    }
+
     /** A workout read: the header, the data, lap and one-minute lap blocks as read (each block whole), and the decoded session. */
     internal fun workout(
         header: WorkoutHeader,

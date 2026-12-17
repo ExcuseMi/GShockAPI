@@ -23,6 +23,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
         const val SETUP_WAIT_MS = 20_000L
 
+        /** A held setup ([heldKind]) and the `0x28` [c]: true clear (it starts), false still set, null not an `0x28`. Pure. */
+        internal fun heldSetupAfter(c: List<Int>): Boolean? {
+            if (c.firstOrNull() != CODE_CONDITION) return null
+            val b8 = c.getOrNull(org.avmedia.gshockapi.io.WatchCondition.CHANGE_POSITION) ?: return null
+            return b8 and org.avmedia.gshockapi.io.WatchCondition.NO_CHANGE == 0
+        }
+
+
         /** The single-watch link's [isAutomaticConnect], for the current apps. New code asks its link's setup. */
         @Deprecated("Single-watch: ask the link's own setup (link.connection.setup)")
         fun isAutomaticConnect(): Boolean = WatchLink.connection.setup.isAutomaticConnect()
@@ -85,6 +93,15 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /** Whether the time goes when the watch asks itself (`39 02`): [org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks] with this link's key. */
     @Volatile var timeWhenAsked: () -> Boolean = { true }
+
+    /**
+     * Whether the watch was busy when its link came (in a measurement or exercise screen, or busy with reason 4, as the
+     * link's owner last knew it): the setup's writes then wait until an `0x28` with b8 bit 04 clear comes ([heldKind]).
+     */
+    @Volatile var watchBusy: () -> Boolean = { false }
+
+    /** The `0x10` answer whose setup waits for a clear `0x28` ([watchBusy]); run by [on28]. */
+    @Volatile private var heldKind: String? = null
 
     /** Run at every [reset]: what else the link's owner forgets with the setup (the single-watch button answer). */
     @Volatile var onReset: () -> Unit = {}
@@ -204,6 +221,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         runCatching { onReset() }
         deferredKind = null
         deferredTime = null
+        heldKind = null
         step = Step.WAIT_KIND
         reconnectKind = false
         workoutsOffered = false
@@ -227,6 +245,18 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         }
         val b = bytes(data)
         val kind = b.getOrNull(8) ?: return
+        if (runCatching { watchBusy() }.getOrDefault(false)) {
+            // No 0x11, 0x23 or other write into a busy watch: only its 0x28 is read, the setup runs once it is clear.
+            heldKind = data
+            ConnectionKeepAlive.log("Connection kind $kind: the watch was busy (0x28 b8 bit 04 or reason 4) when its link ended; setup writes wait, only 0x28 is read")
+            keepAlive.writer.request(CODE_CONDITION)
+            return
+        }
+        startSetup(kind)
+    }
+
+    /** The setup of a link of [kind], from its first step. */
+    private fun startSetup(kind: Int) {
         reconnectKind = kind in ALWAYS_CONNECT_KINDS
         selfConnect = kind in SELF_CONNECT_KINDS
         // A self-connecting kind writes no 0x11 (it holds the link-end flag), no 0x3A, no 0x3B.
@@ -320,6 +350,18 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /** The `0x28` answer: kept for the `0x39` decision; "index 7" counts after the code, like `0x10` and `0x11`. */
     fun on28(data: String) {
+        heldKind?.let { held ->
+            when (heldSetupAfter(bytes(data))) {
+                true -> {
+                    heldKind = null
+                    ConnectionKeepAlive.log("0x28 b8 bit 04 clear: the held connection setup starts")
+                    bytes(held).getOrNull(8)?.let { startSetup(it) }
+                }
+                false -> ConnectionKeepAlive.log("0x28 b8 bit 04 still set: the connection setup still waits")
+                null -> {}
+            }
+            return
+        }
         if (step == Step.DONE && !workoutsOffered) {
             val c = bytes(data)
             if (c.firstOrNull() == CODE_CONDITION) {
@@ -331,6 +373,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         condition = bytes(data)
         ConnectionKeepAlive.log("0x28 received: " + condition.take(12).joinToString(" ") { "%02X".format(it) })
     }
+
+    /** Whether the setup of this link waits for a clear `0x28` ([watchBusy]). */
+    fun isHeld(): Boolean = heldKind != null
 
     private fun timeChangeAllowed(): Boolean {
         // b8 bit 0x04: the watch asks not to be changed now ([org.avmedia.gshockapi.io.WatchCondition.NO_CHANGE]).

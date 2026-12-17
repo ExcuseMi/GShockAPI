@@ -271,6 +271,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
     /** Reads packet [code] from the watch; throws after [tries] unanswered or refused tries. */
     suspend fun request(code: Int, tries: Int = TRIES): IntArray {
         val request = requestFor(code)
+        if (WatchQuiet.holdsNow(watchLink.key, code)) throw Failure(WatchQuiet.BUSY)
         var last: Throwable = NoAnswer(code)
         for (attempt in 0 until tries) {
             try {
@@ -291,8 +292,13 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
      * begins with the code and that [accept] takes. A refusal (`FF`) names its status; nothing is retried. [fresh]: sent for this
      * call, never joined to the same request already asked for (that answer may predate a write).
      */
-    suspend fun read(request: ByteArray, timeoutMs: Long = READ_TIMEOUT_MS, fresh: Boolean = false, accept: (ByteArray) -> Boolean = { true }): Reply =
-        try {
+    suspend fun read(request: ByteArray, timeoutMs: Long = READ_TIMEOUT_MS, fresh: Boolean = false, accept: (ByteArray) -> Boolean = { true }): Reply {
+        // A watch in a measurement or exercise screen is not asked ([WatchQuiet]); its 0x28 still is (it says when it ends).
+        if (request.isNotEmpty() && WatchQuiet.holdsNow(watchLink.key, request[0].toInt() and 0xFF)) {
+            ConnectionKeepAlive.log("read %02X not sent: ${WatchQuiet.BUSY}".format(request[0].toInt() and 0xFF))
+            return Reply(null, WatchQuiet.BUSY)
+        }
+        return try {
             val frame = attempt(request, timeoutMs, join = !fresh) { it.size > 1 && accept(Utils.byteArrayOfIntArray(it)) }
             Reply(Utils.byteArrayOfIntArray(frame), null)
         } catch (e: Failure) {
@@ -300,6 +306,7 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         } catch (e: NoAnswer) {
             Reply(null, "The watch did not answer within ${timeoutMs / 1000} s.")
         }
+    }
 
     /**
      * The answer to the default request of [code] as frame bytes (code first), or null; [read] says why. [fresh]: the

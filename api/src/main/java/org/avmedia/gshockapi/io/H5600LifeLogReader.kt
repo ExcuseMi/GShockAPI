@@ -83,6 +83,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         internal fun frameKind(channel: H5600Channel, bytes: ByteArray): String =
             "${channel.name.lowercase()} ${bytes.take(2).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }} (${bytes.size} B)"
 
+        /** No settings code: the LifeLog read asks [WatchQuiet] as a read of anything but `0x28`. */
+        private const val LIFELOG_CODE = -1
+
+        /** Whether a read whose setup read [condition] (`0x28`) ends before START: b8 bit 04 set and not [through] ([WatchQuiet]). */
+        internal fun measuring(condition: ByteArray?, through: Boolean): Boolean = !through && WatchCondition.noChange(condition) == true
+
         /**
          * The line at a stall: how long the watch was quiet and the limit, its last frame and that frame's age, the
          * watch's own `07` in the data phase and the block acks sent again, the link now, the blocks confirmed and the
@@ -360,6 +366,12 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         firstAttemptDone = false
         requestStartedMs = System.currentTimeMillis()
         try {
+            // Known busy already (its last 0x28): not even the setup's reads go out.
+            if (WatchQuiet.holdsNow(link.key, LIFELOG_CODE)) {
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read not started: ${WatchQuiet.BUSY}; read when the watch frees")
+                lastError = "The watch is in a measurement or exercise screen. The LifeLog is read when it ends."
+                return StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_MEASURING)
+            }
             when (watchSetupReady()) {
                 org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.READY -> {}
                 org.avmedia.gshockapi.casio.ConnectionSetup.SetupWait.LINK_GONE -> return StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_DROPPED)
@@ -498,6 +510,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val stepGoal = runSetup(transfer, job)
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             Timber.i("H5600: setup finished, step goal=$stepGoal")
+            // In a measurement or exercise screen: no START, no polls (they disturbed the measurement); read when it ends.
+            if (measuring(transfer.watchCondition, org.avmedia.gshockapi.io.WatchQuiet.through())) {
+                outcome = "watch measuring"
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read ended before START: ${WatchQuiet.BUSY}; read when the watch frees")
+                lastError = "The watch is in a measurement or exercise screen. The LifeLog is read when it ends."
+                return AttemptOutcome(StepCounterData.unavailable().copy(atNextLink = StepCounterData.NEXT_LINK_MEASURING), restart = false)
+            }
             // One workout read per Health read: a restarted LifeLog attempt does not start it again.
             val workoutsRead = if (workoutsTried) {
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog: the workouts were tried in this Health read, not again")

@@ -56,6 +56,12 @@ data class StepCounterData(
     val atNextLink: String? = null,
 ) {
     companion object {
+        /**
+         * The watch is in a measurement or exercise screen (its `0x28` has b8 bit 04 set): the read ended before START,
+         * it runs when the watch frees ([org.avmedia.gshockapi.io.WatchQuiet]).
+         */
+        const val NEXT_LINK_MEASURING = org.avmedia.gshockapi.io.WatchQuiet.BUSY
+
         /** The watch answered busy (reason 4) from the first poll. */
         const val NEXT_LINK_BUSY = "the watch is busy"
 
