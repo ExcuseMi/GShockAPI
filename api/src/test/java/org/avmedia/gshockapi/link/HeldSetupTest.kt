@@ -29,7 +29,7 @@ class HeldSetupTest {
     @After fun tearDown() {
         WatchQuiet.busy = { false }
         WatchQuiet.setupHeld = { WatchQuiet.busy(it) }
-        WatchQuiet.verdict = { _, f -> org.avmedia.gshockapi.io.WatchCondition.noChange(f) == true }
+        WatchQuiet.verdict = { _, f, _ -> org.avmedia.gshockapi.io.WatchCondition.noChange(f) == true }
     }
 
     private fun answer(link: WatchLink, hex: String) =
@@ -140,7 +140,7 @@ class HeldSetupTest {
      * set first 0x28 does not hold the setup.
      */
     @Test fun aSetBitTheAppLetGoDoesNotHoldANewLink(): Unit = runBlocking {
-        WatchQuiet.verdict = { _, _ -> false }
+        WatchQuiet.verdict = { _, _, _ -> false }
         val gatt = FakeGatt()
         val link = readyLink(links, "H6", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
         val setup = link.connection.setup
@@ -158,7 +158,7 @@ class HeldSetupTest {
     @Test fun theEndOfTheAppsHoldStartsAHeldSetup(): Unit = runBlocking {
         var held = true
         WatchQuiet.setupHeld = { it == "H7" && held }
-        WatchQuiet.verdict = { _, _ -> held }
+        WatchQuiet.verdict = { _, _, _ -> held }
         val gatt = FakeGatt()
         val link = readyLink(links, "H7", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
         val setup = link.connection.setup

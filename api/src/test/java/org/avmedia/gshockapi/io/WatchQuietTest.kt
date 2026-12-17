@@ -14,7 +14,7 @@ class WatchQuietTest {
 
     @After fun tearDown() {
         WatchQuiet.busy = { false }
-        WatchQuiet.verdict = { _, f -> WatchCondition.noChange(f) == true }
+        WatchQuiet.verdict = { _, f, _ -> WatchCondition.noChange(f) == true }
     }
 
     @Test fun onlyTheConditionIsReadWhileBusy() {
@@ -36,10 +36,14 @@ class WatchQuietTest {
     /** The app's verdict decides, its safety net included: a bit it let go does not end the read. */
     @Test fun theAppsVerdictDecidesNotTheRawBit() {
         val asked = mutableListOf<String>()
-        WatchQuiet.verdict = { address, _ -> asked += address; false }
+        WatchQuiet.verdict = { address, _, _ -> asked += address; false }
         assertFalse(H5600LifeLogReader.measuring("AA:01", frame(0x04), through = false))
         assertTrue(asked == listOf("AA:01"))
-        WatchQuiet.verdict = { _, _ -> error("broken hook") }
+        val times = mutableListOf<Long>()
+        WatchQuiet.verdict = { _, _, at -> times += at; false }
+        H5600LifeLogReader.measuring("AA:01", frame(0x00), through = false, at = 12_345L)
+        assertTrue("the time the 0x28 came goes with it", times == listOf(12_345L))
+        WatchQuiet.verdict = { _, _, _ -> error("broken hook") }
         assertFalse("a failing hook is not busy", H5600LifeLogReader.measuring("AA:01", frame(0x04), through = false))
     }
 }

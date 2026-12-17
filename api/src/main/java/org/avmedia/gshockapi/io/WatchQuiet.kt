@@ -23,10 +23,11 @@ object WatchQuiet {
     @Volatile var setupHeld: (address: String) -> Boolean = { busy(it) }
 
     /**
-     * The verdict on an `0x28` [frame] of [address] just read (a LifeLog read's own): whether the watch is busy now.
-     * The app's, so its safety net (a bit that stays set too long is let go) counts; without the app the bit itself.
+     * The verdict on an `0x28` [frame] of [address] received at [at] (a LifeLog read's own): whether the watch is busy
+     * now. The app's, so its safety net (a bit that stays set too long is let go) counts, and a frame older than one it
+     * already has does not undo it; without the app the bit itself.
      */
-    @Volatile var verdict: (address: String, frame: ByteArray?) -> Boolean = { _, f -> WatchCondition.noChange(f) == true }
+    @Volatile var verdict: (address: String, frame: ByteArray?, at: Long) -> Boolean = { _, f, _ -> WatchCondition.noChange(f) == true }
 
     /** Work of [address] left out while busy ([LIFELOG], [WORKOUTS]): the app runs it when the watch is free. */
     @Volatile var left: (address: String, what: String) -> Unit = { _, _ -> }
@@ -50,7 +51,8 @@ object WatchQuiet {
     suspend fun holdsNow(address: String, code: Int): Boolean = holds(address, code, coroutineContext[Through])
 
     /** [verdict] safely: an app hook that fails counts as not busy. */
-    fun busyAfter(address: String, frame: ByteArray?): Boolean = runCatching { verdict(address, frame) }.getOrDefault(false)
+    fun busyAfter(address: String, frame: ByteArray?, at: Long = System.currentTimeMillis()): Boolean =
+        runCatching { verdict(address, frame, at) }.getOrDefault(false)
 
     /** [left] safely. */
     fun leftOut(address: String, what: String) { runCatching { left(address, what) } }

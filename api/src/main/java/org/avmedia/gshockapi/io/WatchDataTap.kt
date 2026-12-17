@@ -18,7 +18,8 @@ object WatchDataTap {
      * "setting"), the [raw] bytes, more raw parts by
      * name (a LifeLog section by its tag, "0x53"), the [decoded] result as the library made it, the request [code] of a
      * setting read, the watch's [model] name ("" when unknown) and the key of its link [watch] (its address; "" when
-     * not known), so two watches of one model stay apart.
+     * not known), so two watches of one model stay apart. [at]: when the watch sent [raw] (a copy made later, the
+     * LifeLog read's `0x28`, keeps the time it came), so a newer `0x28` is told from an older one.
      */
     class Read(
         val kind: String,
@@ -28,6 +29,7 @@ object WatchDataTap {
         val code: Int? = null,
         val model: String = "",
         val watch: String = "",
+        val at: Long = System.currentTimeMillis(),
     )
 
     @Volatile
@@ -56,9 +58,12 @@ object WatchDataTap {
 
     /**
      * A decoded LifeLog read: the stream's header with every section as a part ("lifelog"), the sleep sections with the
-     * decoded nights and stages ("sleep"), and the `0x28` answer of its setup ("condition").
+     * decoded nights and stages ("sleep"), and the `0x28` answer of its setup ("condition", received at [conditionAt]).
      */
-    internal fun lifeLog(model: String, watch: String, notifications: List<ByteArray>, announced: Map<Int, Int>, condition: ByteArray?, decoded: StepCounterData) {
+    internal fun lifeLog(
+        model: String, watch: String, notifications: List<ByteArray>, announced: Map<Int, Int>, condition: ByteArray?, decoded: StepCounterData,
+        conditionAt: Long = System.currentTimeMillis(),
+    ) {
         if (!wanted()) return
         runCatching {
             val stream = H5600HealthDecoder.lifeLogStream(notifications, announced)
@@ -71,7 +76,7 @@ object WatchDataTap {
             if (night != null || stages != null) {
                 emit(Read("sleep", night ?: ByteArray(0), decoded.h5600?.sleep, stages?.let { mapOf(tag(TAG_SLEEP_STAGES) to it) }.orEmpty(), model = model, watch = watch))
             }
-            if (condition != null) emit(Read("condition", condition, conditionFlags(condition), model = model, watch = watch))
+            if (condition != null) emit(Read("condition", condition, conditionFlags(condition), model = model, watch = watch, at = conditionAt))
         }.onFailure { Timber.w(it, "Watch data copy failed") }
     }
 

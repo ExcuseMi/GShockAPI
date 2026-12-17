@@ -90,7 +90,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
          * Whether a read of [address] whose setup read [condition] (`0x28`) ends before START: the app's verdict on it
          * ([WatchQuiet.verdict], its safety net included), unless [through].
          */
-        internal fun measuring(address: String, condition: ByteArray?, through: Boolean): Boolean = !through && WatchQuiet.busyAfter(address, condition)
+        internal fun measuring(address: String, condition: ByteArray?, through: Boolean, at: Long = System.currentTimeMillis()): Boolean =
+            !through && WatchQuiet.busyAfter(address, condition, at)
 
         /**
          * The line at a stall: how long the watch was quiet and the limit, its last frame and that frame's age, the
@@ -194,6 +195,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val outbox = Channel<H5600Write?>(Channel.UNLIMITED)
         val finished = CompletableDeferred<Unit>()
         var watchCondition: ByteArray? = null
+
+        /** When [watchCondition] came: a copy of it passed on later is no newer than an `0x28` after it. */
+        var watchConditionAt = 0L
         var bulkCount = 0
         var silent = false
 
@@ -515,7 +519,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             Timber.i("H5600: setup finished, step goal=$stepGoal")
             // In a measurement or exercise screen: no START, no polls (they disturbed the measurement); read when it ends.
-            if (measuring(link.key, transfer.watchCondition, org.avmedia.gshockapi.io.WatchQuiet.through())) {
+            if (measuring(link.key, transfer.watchCondition, org.avmedia.gshockapi.io.WatchQuiet.through(), transfer.watchConditionAt)) {
                 outcome = "watch measuring"
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read ended before START: ${WatchQuiet.BUSY}; read when the watch frees")
                 WatchQuiet.leftOut(link.key, WatchQuiet.LIFELOG)
@@ -630,7 +634,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             )
             logSections(decoded, snapshot.second, transfer.watchCondition)
             // Workouts read before START are not read a second time after the LifeLog.
-            WatchDataTap.lifeLog(link.watchInfo.name, link.key, snapshot.first, snapshot.second, transfer.watchCondition, decoded)
+            WatchDataTap.lifeLog(link.watchInfo.name, link.key, snapshot.first, snapshot.second, transfer.watchCondition, decoded, transfer.watchConditionAt)
             if (!workoutsRead) runCatching { afterRead(transfer.watchCondition) }.onFailure { Timber.w(it, "H5600: the step after the read failed") }
             return AttemptOutcome(decoded, restart = false)
         } finally {
@@ -799,7 +803,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
         val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
         if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged, stop = damaged?.let { "a damaged block before any was confirmed" })
-        WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept)
+        WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept, transfer.watchConditionAt)
         logSections(kept, announced, transfer.watchCondition, " (stopped early, $blocks confirmed blocks)")
         lastError =
             if (damaged != null) "A LifeLog block arrived damaged ($damaged). What came before it is kept; the rest is read at the next read."
@@ -1072,7 +1076,10 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
                     H5600Channel.STATUS -> {
                         Timber.i("H5600: STATUS <- ${hex(bytes, HEX_PREVIEW_BYTES)}")
-                        if (bytes.firstOrNull() == WATCH_CONDITION_COMMAND.toByte()) transfer.watchCondition = bytes
+                        if (bytes.firstOrNull() == WATCH_CONDITION_COMMAND.toByte()) {
+                            transfer.watchCondition = bytes
+                            transfer.watchConditionAt = System.currentTimeMillis()
+                        }
                         transfer.setupReplies.trySend(bytes)
                     }
                 }
