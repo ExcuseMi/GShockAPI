@@ -27,8 +27,8 @@ import org.junit.Test
 
 private fun bytes(hex: String): ByteArray = hex.split(" ").map { it.toInt(16).toByte() }.toByteArray()
 
-/** `0x28` with index 6 = 1: a workout is waiting. */
-private val WAITING = bytes("28 06 17 00 00 FA 00 01 04 00")
+/** `0x28` with index 6 = 1: a workout is waiting; b8 bit 04 clear (no measurement screen). */
+private val WAITING = bytes("28 06 17 00 00 FA 00 01 00 00")
 
 /**
  * A watch that answers the quick setup (`0x28` = [WAITING]) and plays a recorded LifeLog transfer (resource

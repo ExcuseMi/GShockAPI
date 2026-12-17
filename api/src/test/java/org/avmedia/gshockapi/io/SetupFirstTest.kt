@@ -54,7 +54,13 @@ class SetupFirstTest {
 
     private fun receive(data: String) = MessageDispatcher.onReceived(data, H5600Protocol)
 
-    private fun startKind14() = receive("0x10 00 00 00 00 00 00 00 0E 00")
+    /** A kind 14 link: the setup reads 0x28 first and starts from its clear answer. */
+    private fun startKind14() {
+        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        receive(CLEAR_28)
+    }
+
+    private val CLEAR_28 = "0x28 06 17 00 00 FA 00 00 00 00"
 
     @Test fun aSettingsReadWaitsUntilTheSetupHasItsAnswers() = runBlocking {
         startKind14()
@@ -86,7 +92,7 @@ class SetupFirstTest {
     }
 
     @Test fun aKindAnswerAlwaysWritesALogLine() {
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        startKind14()
         receive("0x10 00 00 00 00 00 00 00 0E 00")
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.any { it.endsWith("Connection kind 14: setup starts, 0x11, 0x3A and 0x3B are not written") })

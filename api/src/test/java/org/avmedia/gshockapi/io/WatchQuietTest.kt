@@ -12,7 +12,10 @@ import org.junit.Test
 class WatchQuietTest {
     private fun frame(b8: Int) = byteArrayOf(0x28, 0x05, 0x20, 0, 0, 0xFA.toByte(), 0, 0, b8.toByte(), 0)
 
-    @After fun tearDown() { WatchQuiet.busy = { false } }
+    @After fun tearDown() {
+        WatchQuiet.busy = { false }
+        WatchQuiet.verdict = { _, f -> WatchCondition.noChange(f) == true }
+    }
 
     @Test fun onlyTheConditionIsReadWhileBusy() {
         WatchQuiet.busy = { it == "AA:01" }
@@ -23,10 +26,20 @@ class WatchQuietTest {
     }
 
     @Test fun aLifeLogReadEndsBeforeStartWhileTheBitIsSet() {
-        assertTrue(H5600LifeLogReader.measuring(frame(0x04), through = false))
-        assertTrue(H5600LifeLogReader.measuring(frame(0x05), through = false))
-        assertFalse(H5600LifeLogReader.measuring(frame(0x00), through = false))
-        assertFalse("no 0x28 read: the read goes on", H5600LifeLogReader.measuring(null, through = false))
-        assertFalse(H5600LifeLogReader.measuring(frame(0x04), through = true))
+        assertTrue(H5600LifeLogReader.measuring("AA:01", frame(0x04), through = false))
+        assertTrue(H5600LifeLogReader.measuring("AA:01", frame(0x05), through = false))
+        assertFalse(H5600LifeLogReader.measuring("AA:01", frame(0x00), through = false))
+        assertFalse("no 0x28 read: the read goes on", H5600LifeLogReader.measuring("AA:01", null, through = false))
+        assertFalse(H5600LifeLogReader.measuring("AA:01", frame(0x04), through = true))
+    }
+
+    /** The app's verdict decides, its safety net included: a bit it let go does not end the read. */
+    @Test fun theAppsVerdictDecidesNotTheRawBit() {
+        val asked = mutableListOf<String>()
+        WatchQuiet.verdict = { address, _ -> asked += address; false }
+        assertFalse(H5600LifeLogReader.measuring("AA:01", frame(0x04), through = false))
+        assertTrue(asked == listOf("AA:01"))
+        WatchQuiet.verdict = { _, _ -> error("broken hook") }
+        assertFalse("a failing hook is not busy", H5600LifeLogReader.measuring("AA:01", frame(0x04), through = false))
     }
 }

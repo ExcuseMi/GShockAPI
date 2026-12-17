@@ -91,6 +91,31 @@ class H5600WorkoutReadGateTest {
         assertEquals("001c0000000000000000", writes.first())
     }
 
+    /**
+     * A watch in a measurement or exercise screen: the setup's flagged read and any automatic one are not started (no
+     * frame goes out) and are handed to the app for when the watch frees; the button goes through.
+     */
+    @Test fun noAutomaticWorkoutReadWhileTheWatchMeasures() = runBlocking {
+        val left = CopyOnWriteArrayList<String>()
+        WatchQuiet.busy = { true }
+        WatchQuiet.left = { _, what -> left += what }
+        try {
+            assertNull(H5600WorkoutIO.download(userAsked = false))
+            H5600WorkoutIO.onSetupDone(listOf(0x28, 6, 0x17, 0, 0, 0xFA, 0, 1, 4, 0))
+            delay(300)
+            assertTrue(writes.toString(), writes.isEmpty())
+            assertEquals(listOf(WatchQuiet.WORKOUTS, WatchQuiet.WORKOUTS), left.toList())
+            assertTrue(TestLog.recentEvents().any { it.contains("Workout read not started: the watch is in a measurement or exercise screen") })
+            // The button goes through.
+            H5600WorkoutIO.setupWaitMs = 50L
+            H5600WorkoutIO.download(userAsked = true)
+            assertEquals(2, left.size)
+        } finally {
+            WatchQuiet.busy = { false }
+            WatchQuiet.left = { _, _ -> }
+        }
+    }
+
     /** Every back-off is per watch. A failed read on one watch never holds back another watch's read. */
     @Test fun theBackOffAfterAFailureIsTheFailedWatchsOnly() = runBlocking {
         var watch = "AA:AA:AA:AA:AA:01"

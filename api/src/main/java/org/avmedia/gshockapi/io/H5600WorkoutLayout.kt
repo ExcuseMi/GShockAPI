@@ -54,8 +54,7 @@ class WorkoutLayout(spec: String) {
 
 /**
  * Sport to the layout family it is decoded with. Sports 2 and 3 (treadmill and motion sensor running) and 6 and 7
- * (treadmill and motion sensor walking) have no known layout: the official app has no parser for them and drops such a
- * workout. Decoding them with the running or walking layout is our guess, never seen from a watch ([isInferred]).
+ * (treadmill and motion sensor walking) have no known layout. Decoding them with the running or walking layout is our guess, never seen from a watch ([isInferred]).
  */
 object WorkoutSportFamily {
     const val RUNNING = 1

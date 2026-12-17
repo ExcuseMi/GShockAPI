@@ -19,8 +19,8 @@ import java.time.ZoneOffset
  * by the record's zone bytes). Every time is turned into the wall clock of the zone given to [decode].
  * The 0x5A start and end (hours and minutes at offsets 48 to 51) are UTC on the record's date; an end before the start
  * is on the next day. The night's date is the local date of its end. The zone byte (offset 3, quarter hours) holds the
- * phone's offset at the time of the record; the official app never uses this byte, local times come from the phone's
- * zone for each instant, and so they do here. The byte after it (offset 4) is not used either.
+ * phone's offset at the time of the record; it is not used: local times come from the phone's zone for each
+ * instant. The byte after it (offset 4) is not used either.
  * Around a clock change local times can repeat or skip an hour: stages are ordered by their seconds from the start and
  * the night's length ([SleepNight.inBedMinutes]) is counted on the UTC times, never on the local ones.
  *

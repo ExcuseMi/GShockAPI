@@ -51,7 +51,11 @@ class LinkConnectionContextTest {
         assertTrue(a.connection.setup.isRunning())
         assertFalse("B's setup did not move", b.connection.setup.isRunning())
         assertEquals(null, b.connection.setup.lastKind)
-        waitUntil("0x11 asked on A") { gattA.writes() == listOf("w 11") }
+        // The setup reads 0x28 first; its clear answer starts it.
+        waitUntil("0x28 asked on A") { gattA.writes() == listOf("w 28") }
+        a.onNotification(org.avmedia.gshockapi.casio.CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID, org.avmedia.gshockapi.casio.WatchLink.parseHex("0x28 05 20 00 00 FA 00 00 00 00"))
+        a.connection.setup.on28("0x28 05 20 00 00 FA 00 00 00 00")
+        waitUntil("0x11 asked on A") { gattA.writes() == listOf("w 28", "w 11") }
         assertEquals(emptyList<String>(), gattB.writes())
     }
 

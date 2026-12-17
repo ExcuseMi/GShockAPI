@@ -3,7 +3,7 @@ package org.avmedia.gshockapi.io
 /**
  * The countdown timer of the H5600 family (0x18), code byte first: bytes 1, 2 and 3 are hours, minutes and seconds of the
  * timer's start time; byte 5 is the breathing exercise length in minutes (the data file's `breathing.duration_min`) and
- * byte 6 the seconds of that length (0 in practice). The official app reads the frame the same way. The watch sets the
+ * byte 6 the seconds of that length (0 in practice). The watch sets the
  * timer in 1 second steps up to 60 minutes; how 60:00 is written is not known (by the layout likely `01 00 00`), so this
  * codec writes 0:01 to 59:59 with hours 0. Every other byte stays as read.
  */

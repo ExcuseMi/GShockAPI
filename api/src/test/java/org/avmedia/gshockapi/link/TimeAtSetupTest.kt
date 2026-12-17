@@ -25,6 +25,8 @@ class TimeAtSetupTest {
     private fun answer(link: WatchLink, hex: String) =
         link.onNotification(CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID, SingleWatchLink.parseHex(hex))
 
+    private val CLEAR_28 = "0x28 05 20 00 00 FA 00 00 00 00"
+
     private fun kind(k: Int) = "0x10 17 62 07 38 85 CD 7F %02X 03 0F FF FF FF FF 24 00 00 00".format(k)
 
     private suspend fun setupEnd(key: String, k: Int) {
@@ -33,6 +35,10 @@ class TimeAtSetupTest {
         val setup = link.connection.setup
         setup.reset()
         setup.onKind(kind(k))
+        // The setup reads 0x28 first; a clear answer starts it.
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        answer(link, CLEAR_28)
+        setup.on28(CLEAR_28)
         waitUntil("0x11 asked") { "w 11" in gatt.writes() }
         // The setup's reads are exchanges: each is answered before the next goes out.
         answer(link, "0x11 00 00 00 00 00 00")

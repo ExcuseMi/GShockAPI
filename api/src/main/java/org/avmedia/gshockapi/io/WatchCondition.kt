@@ -2,9 +2,9 @@ package org.avmedia.gshockapi.io
 
 /**
  * The DW-H5600 family `0x28` answer or notice, code byte first (so "b8" is frame position 8), for example
- * `28 06 1E 00 00 FA 00 00 00 00`. Every byte, as the official app reads it:
- * - b1: battery level, raw (the H5600 has 6 steps); low together with a low temperature, the official app holds back
- *   writes and updates;
+ * `28 06 1E 00 00 FA 00 00 00 00`. Every byte:
+ * - b1: battery level, raw (the H5600 has 6 steps); low together with a low temperature, writes and updates are best
+ *   held back;
  * - b2: temperature, signed, degrees Celsius;
  * - b3: flash status, one bit per stored download not yet erased: 0x01 DST rules, 0x02 watch software, 0x04 map,
  *   0x08 and 0x10 GPS chip firmware, 0x20 Bluetooth firmware, 0x40 swim firmware;

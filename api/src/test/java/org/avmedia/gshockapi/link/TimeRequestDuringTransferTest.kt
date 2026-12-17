@@ -21,6 +21,7 @@ class TimeRequestDuringTransferTest {
 
     private val links = testLinks()
 
+    private val CLEAR_28 = "0x28 05 20 00 00 FA 00 00 00 00"
     private val kind14 = "0x10 17 62 07 38 85 CD 7F 0E 03 0F FF FF FF FF 24 00 00 00"
 
     private fun answer(link: WatchLink, hex: String) {
@@ -35,12 +36,16 @@ class TimeRequestDuringTransferTest {
         // The setup of a kind 14 connection, up to its end (39 04 answered with 39 04) and the watch's 47 01.
         setup.reset()
         setup.onKind(kind14)
+        // The setup reads 0x28 first; a clear answer starts it.
+        waitUntil("0x28 asked") { "w 28" in gatt.writes() }
+        answer(link, CLEAR_28)
+        setup.on28(CLEAR_28)
         waitUntil("0x23 asked") { "w 23" in gatt.writes() }
         answer(link, "0x23 41 42")
         setup.on23("0x23 41 42")
         // The setup's reads are exchanges: each is answered before the next goes out.
         for ((n, code) in listOf(0x26, 0x28, 0x20, 0x28, 0x39).withIndex()) {
-            waitUntil("read $n of the setup (0x%02X)".format(code)) { gatt.writes().count { it.length == 4 } == n + 2 }
+            waitUntil("read $n of the setup (0x%02X)".format(code)) { gatt.writes().count { it.length == 4 } == n + 3 }
             val hex = if (code == 0x39) "0x39 04" else "0x%02X 00 00 00 00 00 00 00 00 00".format(code)
             answer(link, hex)
             if (code == 0x28) setup.on28(hex)

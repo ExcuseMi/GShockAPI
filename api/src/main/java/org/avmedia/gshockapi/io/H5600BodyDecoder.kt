@@ -16,13 +16,13 @@ import java.time.ZoneOffset
  *
  * Times: the watch keeps the times of the blood oxygen, breathing and stairs records in UTC, like the sleep records. Each
  * is turned into the wall clock of the zone given to [decode], with that zone's offset at the instant. The zone byte after
- * each time is not used (the official app ignores it too).
+ * each time is not used: the times read right without it.
  *
  * Breathing record (15 bytes): 0..4 start (BCD year, month, day, hour, minute), 5 zone byte, 6/7 total time, 8/9 time in
  * the "optimal" zone, 10/11 in the "very good" zone, 12/13 in the "good" zone (each BCD minutes and seconds), 14 not used.
  *
- * Stairs record (12 bytes): 0..5 BCD time with seconds, 6 zone byte, 7 not used, u16 at 8 and u16 at 10. The official app
- * does not use these records; the two counts are read as up and down by the order of the day values, unconfirmed.
+ * Stairs record (12 bytes): 0..5 BCD time with seconds, 6 zone byte, 7 not used, u16 at 8 and u16 at 10. The two
+ * counts are read as up and down by the order of the day values, unconfirmed.
  */
 object H5600BodyDecoder {
     private const val SPO2_BYTES = 10

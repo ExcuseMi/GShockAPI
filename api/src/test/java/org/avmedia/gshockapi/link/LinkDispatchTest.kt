@@ -93,10 +93,11 @@ class LinkDispatchTest {
             a.connection.keepAlive.writer.request(0x28)
             waitUntil("0x28 asked on A") { gattA.writes().contains("w 28") }
             a.dispatcher.onReceived("28 06 1D 00 00 F7 00 00 00 00", H5600Protocol)
-            assertEquals("the answer is no notice", 1, got.size)
+            // The answer is no notice: it reaches the tap as an answer (the busy gate reads the setup's 0x28 from it).
+            assertEquals("the answer is no notice", listOf("notice", "answer"), got.map { it.kind })
             // Another model's 0x28 (an MTG envelope) is never a notice.
             a.dispatcher.onReceived("28 06 1D 00 00 F7 00 00 00 01", StandardProtocol)
-            assertEquals(1, got.size)
+            assertEquals(2, got.size)
         } finally {
             org.avmedia.gshockapi.io.WatchDataTap.sink = null
         }

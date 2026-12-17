@@ -1,5 +1,6 @@
 package org.avmedia.gshockapi.casio
 
+import kotlinx.coroutines.launch
 import org.avmedia.gshockapi.utils.Utils
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -22,6 +23,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         val WATCHED_CODES: Set<Int> = setOf(CODE_KIND, CODE_BLE, CODE_3A, CODE_3B, CODE_NAME, CODE_CONDITION, CODE_TIME_MANAGER)
 
         const val SETUP_WAIT_MS = 20_000L
+
+        /** How long the setup waits for the link's first `0x28` ([ConnectionSetup.firstConditionWaitMs]). */
+        const val FIRST_CONDITION_WAIT_MS = 1_500L
 
         /** A held setup ([heldKind]) and the `0x28` [c]: true clear (it starts), false still set, null not an `0x28`. Pure. */
         internal fun heldSetupAfter(c: List<Int>): Boolean? {
@@ -70,7 +74,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         private val SELF_CONNECT_KINDS = setOf(13, 14)
     }
 
-    private enum class Step { IDLE, WAIT_KIND, WAIT_11, WAIT_3B, WAIT_3A, WAIT_23, WAIT_39, DONE }
+    private enum class Step { IDLE, WAIT_KIND, WAIT_FIRST_28, WAIT_11, WAIT_3B, WAIT_3A, WAIT_23, WAIT_39, DONE }
 
     private var selfConnect = false
     private var condition: List<Int> = emptyList()
@@ -100,8 +104,16 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      */
     @Volatile var watchBusy: () -> Boolean = { false }
 
-    /** The `0x10` answer whose setup waits for a clear `0x28` ([watchBusy]); run by [on28]. */
+    /** The `0x10` answer whose setup waits for a clear `0x28` ([watchBusy], or the first `0x28` of the link); run by [on28]. */
     @Volatile private var heldKind: String? = null
+
+    /**
+     * How long the setup waits for the link's first `0x28` before it starts anyway (a watch that does not answer it then).
+     * A test seam.
+     */
+    @Volatile var firstConditionWaitMs: Long = FIRST_CONDITION_WAIT_MS
+
+    private val timers = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
 
     /** Run at every [reset]: what else the link's owner forgets with the setup (the single-watch button answer). */
     @Volatile var onReset: () -> Unit = {}
@@ -160,7 +172,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /** True while the setup's own steps wait for the watch's answers (it started and is not done). */
     fun isRunning(): Boolean = when (step) {
-        Step.WAIT_11, Step.WAIT_3B, Step.WAIT_3A, Step.WAIT_23, Step.WAIT_39 -> true
+        Step.WAIT_FIRST_28, Step.WAIT_11, Step.WAIT_3B, Step.WAIT_3A, Step.WAIT_23, Step.WAIT_39 -> true
         else -> false
     }
 
@@ -245,14 +257,27 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         }
         val b = bytes(data)
         val kind = b.getOrNull(8) ?: return
+        heldKind = data
         if (runCatching { watchBusy() }.getOrDefault(false)) {
             // No 0x11, 0x23 or other write into a busy watch: only its 0x28 is read, the setup runs once it is clear.
-            heldKind = data
             ConnectionKeepAlive.log("Connection kind $kind: the watch was busy (0x28 b8 bit 04 or reason 4) when its link ended; setup writes wait, only 0x28 is read")
             keepAlive.writer.request(CODE_CONDITION)
             return
         }
-        startSetup(kind)
+        // Not known busy: the link's first 0x28 still comes before any write, so a watch that went into a measurement
+        // screen meanwhile gets none ([on28]). Without an answer in time the setup starts as before.
+        step = Step.WAIT_FIRST_28
+        ConnectionKeepAlive.log("Connection kind $kind: 0x28 read first, the setup starts from its answer")
+        keepAlive.writer.request(CODE_CONDITION)
+        val link = linkNumber
+        timers.launch {
+            kotlinx.coroutines.delay(firstConditionWaitMs)
+            if (linkNumber != link || step != Step.WAIT_FIRST_28) return@launch
+            val held = heldKind ?: return@launch
+            heldKind = null
+            ConnectionKeepAlive.log("no 0x28 answer in ${firstConditionWaitMs} ms: the connection setup starts")
+            bytes(held).getOrNull(8)?.let { startSetup(it) }
+        }
     }
 
     /** The setup of a link of [kind], from its first step. */
@@ -351,13 +376,18 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** The `0x28` answer: kept for the `0x39` decision; "index 7" counts after the code, like `0x10` and `0x11`. */
     fun on28(data: String) {
         heldKind?.let { held ->
+            val first = step == Step.WAIT_FIRST_28
             when (heldSetupAfter(bytes(data))) {
                 true -> {
                     heldKind = null
-                    ConnectionKeepAlive.log("0x28 b8 bit 04 clear: the held connection setup starts")
+                    ConnectionKeepAlive.log(if (first) "0x28 b8 bit 04 clear: the connection setup starts" else "0x28 b8 bit 04 clear: the held connection setup starts")
                     bytes(held).getOrNull(8)?.let { startSetup(it) }
                 }
-                false -> ConnectionKeepAlive.log("0x28 b8 bit 04 still set: the connection setup still waits")
+                false -> {
+                    // Held, not running: reads wait for a running setup, and only 0x28 is read while the watch is busy.
+                    step = Step.WAIT_KIND
+                    ConnectionKeepAlive.log(if (first) "0x28 b8 bit 04 set at the link: the connection setup waits for it to clear" else "0x28 b8 bit 04 still set: the connection setup still waits")
+                }
                 null -> {}
             }
             return

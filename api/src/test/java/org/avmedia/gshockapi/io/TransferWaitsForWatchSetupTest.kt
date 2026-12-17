@@ -86,9 +86,10 @@ class TransferWaitsForWatchSetupTest {
 
     private fun receive(data: String) = MessageDispatcher.onReceived(data, H5600Protocol)
 
-    /** The kind 10 setup with the answers of a real first connection: 0x11, 0x3B, 0x3A, the name. No `47 01`. */
+    /** The kind 10 setup with the answers of a first connection: the first 0x28 (clear), 0x11, 0x3B, 0x3A, the name. No `47 01`. */
     private fun kindTenSetupDone() {
         receive("0x10 EE 02 55 04 76 C5 7F 0A 03")
+        receive("0x28 06 17 00 00 FA 00 00 00 00")
         receive("0x11 00 00 00 06 00 00 00 00 00")
         receive("0x3B 50 00 0A 40 01 05 05 20 03")
         receive("0x3A 00 34 01 40 01 04 00 58 02")

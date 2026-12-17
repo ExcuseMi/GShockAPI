@@ -13,8 +13,26 @@ import kotlin.coroutines.coroutineContext
  * [Through] and is sent anyway.
  */
 object WatchQuiet {
-    /** Whether the watch of the link with key [address] is busy now; set by the app. */
+    /** Whether the watch of the link with key [address] is in a measurement or exercise screen now; set by the app. */
     @Volatile var busy: (address: String) -> Boolean = { false }
+
+    /**
+     * Whether the connection setup of [address] holds its writes for a clear `0x28` ([org.avmedia.gshockapi.casio.ConnectionSetup]):
+     * [busy], or busy in another way the app knows (a LifeLog poll answered busy, reason 4). Set by the app.
+     */
+    @Volatile var setupHeld: (address: String) -> Boolean = { busy(it) }
+
+    /**
+     * The verdict on an `0x28` [frame] of [address] just read (a LifeLog read's own): whether the watch is busy now.
+     * The app's, so its safety net (a bit that stays set too long is let go) counts; without the app the bit itself.
+     */
+    @Volatile var verdict: (address: String, frame: ByteArray?) -> Boolean = { _, f -> WatchCondition.noChange(f) == true }
+
+    /** Work of [address] left out while busy ([LIFELOG], [WORKOUTS]): the app runs it when the watch is free. */
+    @Volatile var left: (address: String, what: String) -> Unit = { _, _ -> }
+
+    const val LIFELOG = "the LifeLog read"
+    const val WORKOUTS = "the workout read"
 
     /** The words of a read or transfer left out while the watch is busy. */
     const val BUSY = "the watch is in a measurement or exercise screen (0x28 b8 bit 04)"
@@ -30,6 +48,12 @@ object WatchQuiet {
 
     /** [holds] for the running coroutine. */
     suspend fun holdsNow(address: String, code: Int): Boolean = holds(address, code, coroutineContext[Through])
+
+    /** [verdict] safely: an app hook that fails counts as not busy. */
+    fun busyAfter(address: String, frame: ByteArray?): Boolean = runCatching { verdict(address, frame) }.getOrDefault(false)
+
+    /** [left] safely. */
+    fun leftOut(address: String, what: String) { runCatching { left(address, what) } }
 
     /** Whether the running coroutine goes through a busy watch ([Through]). */
     suspend fun through(): Boolean = coroutineContext[Through] != null

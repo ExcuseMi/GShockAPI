@@ -30,6 +30,9 @@ import timber.log.Timber
 @RequiresApi(Build.VERSION_CODES.O)
 class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     companion object {
+        /** No settings code: a workout read asks [WatchQuiet] as a read of anything but `0x28`. */
+        private const val NO_CODE = -1
+
         /** After a failed read an automatic one waits this long; the button always reads (no retry storm). */
         const val RETRY_AFTER_FAIL_MS = 10 * 60_000L
 
@@ -168,6 +171,12 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     suspend fun download(userAsked: Boolean = false): WorkoutRunResult? {
         log("Workout read asked" + if (userAsked) " (button)" else "")
         if (sink == null) return null.also { log("Workout read not started: the app keeps no workouts") }
+        // A watch in a measurement or exercise screen is left alone: read when it is free (the button goes through).
+        if (!userAsked && WatchQuiet.holdsNow(link.key, NO_CODE)) {
+            log("Workout read not started: ${WatchQuiet.BUSY}; read when the watch frees")
+            WatchQuiet.leftOut(link.key, WatchQuiet.WORKOUTS)
+            return null
+        }
         if (!userAsked && !automaticPending.compareAndSet(false, true)) return null.also { log("Workout read not started: one is already running or waiting") }
         try {
             if (!userAsked) backedOff()?.let { log(it); return null }

@@ -54,6 +54,23 @@ class ConnectionKeepAliveTest {
 
     private fun receive(data: String) = MessageDispatcher.onReceived(data, H5600Protocol)
 
+    /** A `0x10` answer, then the link's first `0x28` read answered clear ([answerFirst28]). */
+    private fun kind(data: String) {
+        receive(data)
+        answerFirst28()
+    }
+
+    /**
+     * The setup reads `0x28` before any write of its own; a clear answer starts it. That first read is checked here and
+     * taken out of [FakeWriter.requests] and [FakeWriter.events], so each test sees the setup's steps as before.
+     */
+    private fun answerFirst28() {
+        if (!(singleSetup.isHeld() && singleSetup.isRunning())) return
+        assertEquals(0x28, fake.requests.removeAt(fake.requests.size - 1))
+        assertEquals("r 28", fake.events.removeAt(fake.events.size - 1))
+        receive("0x28 06 17 00 00 FA 00 00 00 00")
+    }
+
     @Test fun aConnectionCheckGetsExactlyOneAnswer() {
         receive("0x49 00")
         assertEquals(listOf(listOf(0x49, 0x01)), fake.all)
@@ -89,7 +106,7 @@ class ConnectionKeepAliveTest {
 
     @Test fun reconnectKindTenRunsTheWholeSetup() {
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 0A 00")
+        kind("0x10 00 00 00 00 00 00 00 0A 00")
         assertEquals(listOf(0x11), fake.requests)
         receive("0x11 01 02 03 04 0F 06 07 08 09 0A 0B 0C")
         assertEquals(listOf(0x11, 0x01, 0x02, 0x03, 0x04, 0x0B, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C), fake.all[0])
@@ -117,7 +134,7 @@ class ConnectionKeepAliveTest {
      */
     @Test fun kindTenEndsWithTheLeapSecondsTheTimeAndAnother28() {
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 0A 00")
+        kind("0x10 00 00 00 00 00 00 00 0A 00")
         receive("0x11 01 02 03 04 0F 06 07 08 09 0A 0B 0C")
         receive("0x3B 01 02 03")
         receive("0x3A 00 01 02 03 04 05 06 07 08 09 10 11")
@@ -132,7 +149,7 @@ class ConnectionKeepAliveTest {
     /** The connect press (kind 1): no 0x26, the same time step in the same order. */
     @Test fun kindOneEndsWithTheSameTimeStep() {
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 01 00")
+        kind("0x10 00 00 00 00 00 00 00 01 00")
         receive("0x11 01 02 03 04 04 06 07 08")
         fake.events.clear()
         receive("0x23 41 42 43")
@@ -152,7 +169,7 @@ class ConnectionKeepAliveTest {
 
     private fun kindFourteenUpTo39() {
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        kind("0x10 00 00 00 00 00 00 00 0E 00")
         assertEquals(listOf(0x23), fake.requests)
         receive("0x23 41 42 43")
         assertEquals(listOf(0x23, 0x41, 0x42, 0x43), fake.all.single())
@@ -201,7 +218,7 @@ class ConnectionKeepAliveTest {
 
     @Test fun otherKindsSkipThe3AAnd3BSteps() {
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 01 00")
+        kind("0x10 00 00 00 00 00 00 00 01 00")
         receive("0x11 01 02 03 04 04 06 07 08")
         assertEquals(1, fake.all.size)
         assertEquals(listOf(0x11, 0x23), fake.requests)
@@ -211,11 +228,11 @@ class ConnectionKeepAliveTest {
     @Test fun noSetupRunsWhileATransferIsActiveOrAfterItIsDone() {
         singleSetup.reset()
         singleSetup.busy = { true }
-        receive("0x10 00 00 00 00 00 00 00 0A 00")
+        kind("0x10 00 00 00 00 00 00 00 0A 00")
         assertTrue(fake.requests.isEmpty())
         singleSetup.busy = { false }
         singleSetup.reset()
-        receive("0x10 00 00 00 00 00 00 00 01 00")
+        kind("0x10 00 00 00 00 00 00 00 01 00")
         receive("0x11 01 02 03 04 04 06 07 08")
         receive("0x23 41")
         receive("0x11 01 02 03 04 04 06 07 08")
@@ -227,11 +244,11 @@ class ConnectionKeepAliveTest {
         kindFourteenUpTo39()
         receive("0x39 04")
         val before = fake.requests.size
-        receive("0x10 00 00 00 00 00 00 00 0E 00") // same link, setup done: skipped and logged
+        kind("0x10 00 00 00 00 00 00 00 0E 00") // same link, setup done: skipped and logged
         assertEquals(before, fake.requests.size)
         assertTrue(TestLog.recentEvents().last().contains("setup skipped"))
         singleSetup.onLinkLost() // the watch drops the link and reconnects by itself, no connect() call
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        kind("0x10 00 00 00 00 00 00 00 0E 00")
         assertEquals(0x23, fake.requests.last())
         receive("0x23 41 42 43")
         receive("0x39 04")
@@ -241,23 +258,23 @@ class ConnectionKeepAliveTest {
     @Test fun aKindAnswerDuringATransferIsDeferredAndRunsWhenItEnds() {
         singleSetup.reset()
         singleSetup.busy = { true }
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        kind("0x10 00 00 00 00 00 00 00 0E 00")
         assertTrue(fake.requests.isEmpty())
         assertTrue(TestLog.recentEvents().last().contains("setup deferred"))
         singleSetup.busy = { false }
-        singleSetup.onTransferEnded()
+        singleSetup.onTransferEnded(); answerFirst28()
         assertEquals(listOf(0x23), fake.requests)
-        singleSetup.onTransferEnded() // nothing left to run
+        singleSetup.onTransferEnded(); answerFirst28() // nothing left to run
         assertEquals(listOf(0x23), fake.requests)
     }
 
     @Test fun aLostLinkDropsADeferredSetup() {
         singleSetup.reset()
         singleSetup.busy = { true }
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        kind("0x10 00 00 00 00 00 00 00 0E 00")
         singleSetup.onLinkLost()
         singleSetup.busy = { false }
-        singleSetup.onTransferEnded()
+        singleSetup.onTransferEnded(); answerFirst28()
         assertTrue(fake.requests.isEmpty())
     }
 
@@ -271,13 +288,13 @@ class ConnectionKeepAliveTest {
         receive("0x39 00") // the last value is the one answered
         assertEquals("nothing is written during the transfer", before, fake.all.size)
         assertTrue(TestLog.recentEvents().last().endsWith("39 00 received during a transfer: answered when it ends"))
-        singleSetup.onTransferEnded() // an attempt ended, the next transfer already runs: still held
+        singleSetup.onTransferEnded(); answerFirst28() // an attempt ended, the next transfer already runs: still held
         assertEquals(before, fake.all.size)
         singleSetup.busy = { false }
-        singleSetup.onTransferEnded()
+        singleSetup.onTransferEnded(); answerFirst28()
         assertEquals(listOf(0x39, 0x03), fake.all.last())
         assertEquals(before + 1, fake.all.size)
-        singleSetup.onTransferEnded() // answered once
+        singleSetup.onTransferEnded(); answerFirst28() // answered once
         assertEquals(before + 1, fake.all.size)
         receive("0x39 02")
         assertEquals(1, timeWrites)
@@ -291,17 +308,17 @@ class ConnectionKeepAliveTest {
         receive("0x39 00")
         singleSetup.onLinkLost()
         singleSetup.busy = { false }
-        singleSetup.onTransferEnded()
+        singleSetup.onTransferEnded(); answerFirst28()
         assertEquals(before, fake.all.size)
     }
 
     @Test fun aDeferredSetupReadsTheTimeValueItselfSoAHeldOneIsNotAnsweredTwice() {
         singleSetup.reset()
         singleSetup.busy = { true }
-        receive("0x10 00 00 00 00 00 00 00 0E 00")
+        kind("0x10 00 00 00 00 00 00 00 0E 00")
         receive("0x39 00") // before the setup ran: not ours to answer yet
         singleSetup.busy = { false }
-        singleSetup.onTransferEnded()
+        singleSetup.onTransferEnded(); answerFirst28()
         assertEquals(listOf(0x23), fake.requests)
         assertTrue(fake.all.isEmpty())
     }

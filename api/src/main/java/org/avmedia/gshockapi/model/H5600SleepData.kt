@@ -29,8 +29,8 @@ data class SleepData(
 data class SleepNight(
     val date: LocalDate,
     /**
-     * Time zone byte of the record in quarter hours (UTC-4 is -16). The official app never uses this byte; local times
-     * come from the phone's zone.
+     * Time zone byte of the record in quarter hours (UTC-4 is -16). Not used: local times come from the
+     * phone's zone.
      */
     val zoneQuarterHours: Int?,
     val sleepScore: Int?,
@@ -128,7 +128,7 @@ data class CardioStatus(
 )
 
 /**
- * One stairs record. The official app does not use these records; the two counts are read as floors up and floors down
+ * One stairs record. The two counts are read as floors up and floors down
  * by the order of the day values. Likely, not confirmed.
  */
 @Keep
