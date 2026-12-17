@@ -42,11 +42,10 @@ class H5600SectionLayoutTest {
         )
 
     /** Closed days (0x63) of 2025-03-14 and 2025-03-15. */
-    private val closed14 =
-        hex(
-            "25 03 14 08 5D B9 9D 05 00 5C 15 19 00 00 4C 1D 00 00 55 00 60 00 00 00 00 62 00 01 02 00 30 0A 00 15 2D 00 00 00 " +
-                "00 09 21 05 0C 28 01 14 1E FF 61 " + "FE ".repeat(48) + "00 FF 5E 97 00 2E 00 40 00 64 FF FF",
-        )
+    private val closedHex =
+        "25 03 14 08 5D B9 9D 05 00 5C 15 19 00 00 4C 1D 00 00 55 00 60 00 00 00 00 62 00 01 02 00 30 0A 00 15 2D 00 00 00 " +
+            "00 09 21 05 0C 28 01 14 1E FF 61 " + "FE ".repeat(48) + "00 FF 5E 97 00 2E 00 40 00 64 FF FF"
+    private val closed14 = hex(closedHex)
     private val closed15 =
         hex(
             "25 03 15 08 5D 14 2D 05 00 5C 4B 1B 00 00 4C 1D 00 00 5D 00 60 00 00 00 00 62 00 00 00 01 02 1F 00 07 0C 00 00 00 " +
@@ -93,6 +92,15 @@ class H5600SectionLayoutTest {
         // Up to 65500 a slot is a value; above it, no data.
         assertEquals(40_000, data.hourlyByHour[11])
         assertEquals(listOf(0), data.hourlyIntervals.map { it.index })
+    }
+
+    @Test
+    fun aClosedDayGoalOutsideTheWatchLimitsIsDropped() {
+        fun goal(bytes: String) = H5600HealthDecoder.closedDays(hex(closedHex.replaceFirst("4C 1D 00 00", bytes))).single().stepGoal
+        // 120,000 needs the third byte
+        assertEquals(120_000, goal("C0 D4 01 00"))
+        assertEquals(null, goal("FF FF FF 00"))
+        assertEquals(null, goal("32 00 00 00"))
     }
 
     @Test

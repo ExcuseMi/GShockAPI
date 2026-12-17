@@ -980,8 +980,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 continue
             }
             Timber.d("H5600: setup 0x${command.toString(16)} <- ${hex(reply, HEX_PREVIEW_BYTES)}")
-            if (command == STEP_GOAL_COMMAND && reply.size >= 3) {
-                stepGoal = (reply[1].toInt() and 0xFF) or ((reply[2].toInt() and 0xFF) shl 8)
+            if (command == STEP_GOAL_COMMAND) {
+                stepGoal = StepGoalCodec.parse(reply) ?: stepGoal
             }
             if (command in H5600LifeLogSync.ECHO_REPLY_COMMANDS) {
                 job.post(GetSetMode.SET, org.avmedia.gshockapi.casio.ConnectionSetup.writeBackValue(command, reply))

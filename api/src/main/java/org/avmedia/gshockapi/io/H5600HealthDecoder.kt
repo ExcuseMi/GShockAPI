@@ -537,7 +537,7 @@ object H5600HealthDecoder {
             zoneQuarterHours = r[3].toInt().takeIf { it != -1 && it != -2 },
             energyKcal = energy,
             steps = if (steps) u32(CLOSED_STEPS_AT + 1)?.toInt()?.takeIf { it <= MAX_DAY_STEPS } else null,
-            stepGoal = if (steps) u32(CLOSED_STEPS_AT + 5)?.toInt() else null,
+            stepGoal = if (steps) u32(CLOSED_STEPS_AT + 5)?.toInt()?.takeIf { it in StepGoalCodec.MIN_STEPS..StepGoalCodec.MAX_STEPS } else null,
             goalPercent = if (steps) u16(CLOSED_STEPS_AT + 9) else null,
             activity = activityOf(r, CLOSED_ACTIVITY_AT),
             heartRate = if (tag(hr, CLOSED_HEART_RATE_TAG)) {

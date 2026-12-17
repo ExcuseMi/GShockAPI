@@ -171,6 +171,14 @@ class WatchSettingCodecsTest {
     }
 
     @Test
+    fun aStepGoalAboveTwoBytesReadsItsThirdByte() {
+        // 120,000 = 0x01D4C0, the setup reply the LifeLog reader parses with this codec
+        assertEquals(120_000, StepGoalCodec.parse(frame(0x43, 0xC0, 0xD4, 0x01, 9)))
+        assertEquals(200_000, StepGoalCodec.parse(frame(0x43, 0x40, 0x0D, 0x03)))
+        assertNull(StepGoalCodec.parse(frame(0x43, 0x41, 0x0D, 0x03)))
+    }
+
+    @Test
     fun aStepGoalOutsideTheLimitsIsRefused() {
         val before = frame(0x43, 0x10, 0x27, 0x00, 9)
         assertNull(StepGoalCodec.withSteps(before, 50))
