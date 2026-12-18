@@ -365,7 +365,7 @@ class WatchLink internal constructor(
     fun onGattReady(): Deferred<JobOutcome<Unit>> = jobs.linkUp {
         // A new link: no answer of the last one is given again.
         rawSettings.forgetAnswers()
-        fast.hold("connection setup") {
+        fast.hold(LinkSpeedHold.CONNECTION_SETUP) {
             val g = gatt
             val failed = mutableListOf<UUID>()
             // The loop stays inside the setup job's deadline, so the failed ones are always said.

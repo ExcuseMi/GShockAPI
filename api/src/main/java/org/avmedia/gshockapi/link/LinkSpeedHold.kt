@@ -90,7 +90,19 @@ class LinkSpeedHold internal constructor(
 
     fun acquire(what: String) {
         val ask: Boolean
+        var setupPart: Burst? = null
         synchronized(this) {
+            // Other work in the grace after the connection setup's own hold: the setup's line ends here, so it counts only
+            // its own steps (field emu477: page reads that came after it made "connection setup: 4 reads in 22.9 s").
+            // The link stays short: no new ask, and the idle shape waits for the end of the stretch that follows.
+            if (high && holders == 0 && this.what == CONNECTION_SETUP && what != CONNECTION_SETUP) {
+                setupPart = Burst(watch(), this.what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs(), failed)
+                last = setupPart
+                stretch++
+                this.what = what
+                startedMs = clock()
+                reads = 0; saved = 0; writes = 0; failed = 0
+            }
             holders++
             if (!high) works.clear()
             works += what
@@ -111,6 +123,7 @@ class LinkSpeedHold internal constructor(
             }
             if (ask) askedAt = clock()
         }
+        setupPart?.let { report(it) }
         if (ask) {
             val now = gatt().connectionIntervalMs()
             val ok = gatt().requestConnectionSpeed(fast = true)
@@ -158,10 +171,14 @@ class LinkSpeedHold internal constructor(
         // (6 events the watch is sure to hear) where the watch's own fast rhythm answers it in 0.2 s. The watch goes
         // back to its own interval by itself.
         log("Link: the watch keeps its own interval after the $what (now ${text(burst.intervalMs)}), nothing asked")
-        // The app words it in its own log when it hears it; the library's log has it otherwise.
+        report(burst)
+        runCatching { onLetGo(burst, worked) }.onFailure { log("Link: the end of the $what could not be handled: ${it.message}") }
+    }
+
+    /** One stretch's line: the app words it in its own log when it hears it; the library's log has it otherwise. */
+    private fun report(burst: Burst) {
         if (org.avmedia.gshockapi.log.SyncReport.burstSink == null) log(burst.text())
         org.avmedia.gshockapi.log.SyncReport.burst(burst)
-        runCatching { onLetGo(burst, worked) }.onFailure { log("Link: the end of the $what could not be handled: ${it.message}") }
     }
 
     private fun text(ms: Double?): String {
@@ -176,6 +193,9 @@ class LinkSpeedHold internal constructor(
 
         /** The shortest time between two asks for the short interval within one stretch. */
         const val REASK_MS = 3_000L
+
+        /** The name the connection setup holds the link under: its line counts only its own part of the stretch. */
+        const val CONNECTION_SETUP = "connection setup"
 
         /** The name a LifeLog read holds the link under: its own end asks the idle shape. */
         const val LIFELOG_READ = "LifeLog read"
