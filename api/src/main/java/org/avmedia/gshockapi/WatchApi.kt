@@ -122,7 +122,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
     val connectionSetup: ConnectionSetupState
         get() {
             val setup = link.connection.setup
-            return ConnectionSetupState(setup.lastKind, setup.isAutomaticConnect(), setup.isRunning(), setup.watchSetupDone)
+            return ConnectionSetupState(setup.lastKind, setup.isAutomaticConnect(), setup.isRunning(), setup.watchSetupDone, setup.isEnded())
         }
 
     /** Waits up to [timeoutMs] in all for this watch's setup to be done (the library's steps idle, the watch's `47 01` in); false when it was not. */
@@ -466,4 +466,9 @@ data class ConnectionSetupState(
     val running: Boolean,
     /** The setup of this connection is done. */
     val done: Boolean,
+    /**
+     * The library's own setup steps of this connection have ended (done, after a deferral or a hold too, or ended by its
+     * step watchdog). Not running is not ended: a setup waiting for the kind, deferred or held is not running either.
+     */
+    val ended: Boolean = false,
 )

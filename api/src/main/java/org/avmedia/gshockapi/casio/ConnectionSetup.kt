@@ -223,6 +223,13 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     }
 
     /**
+     * True once the setup of this link has ended: done, done after a deferral (a transfer) or a hold (a busy watch), or
+     * ended by its step watchdog. False before the kind is known, while it waits, while deferred or held: "not running"
+     * is true then too, so it is no sign that the setup is over.
+     */
+    fun isEnded(): Boolean = step == Step.DONE || step == Step.ENDED
+
+    /**
      * Waits (at most [timeoutMs]) until the setup is not running, so a LifeLog transfer or a settings read does not queue its own
      * requests in front of the setup's and take the answers it waits for (then the setup gets none of its answers).
      * Returns true when the setup is idle, false when it still ran at the timeout (the caller goes on and the log says so).
