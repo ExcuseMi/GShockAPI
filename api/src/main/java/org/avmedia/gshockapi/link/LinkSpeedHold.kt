@@ -64,6 +64,11 @@ class LinkSpeedHold internal constructor(
     private var failed = 0
     private val works = mutableSetOf<String>()
 
+    /** The log's own split of a stretch ([CONNECTION_SETUP]): the part after the setup, its start and the counts at it. */
+    private var logWhat: String? = null
+    private var logStartedMs = 0L
+    private var logBase = IntArray(4)
+
     /** Counts the held stretches: an answer kept during one is good for the rest of it ([sameStretch]). */
     @Volatile var stretch: Long = 0L
         private set
@@ -94,14 +99,13 @@ class LinkSpeedHold internal constructor(
         synchronized(this) {
             // Other work in the grace after the connection setup's own hold: the setup's line ends here, so it counts only
             // its own steps (field emu477: page reads that came after it made "connection setup: 4 reads in 22.9 s").
-            // The link stays short: no new ask, and the idle shape waits for the end of the stretch that follows.
-            if (high && holders == 0 && this.what == CONNECTION_SETUP && what != CONNECTION_SETUP) {
+            // Logging only: the stretch goes on as one (its answers, its number, its end and idle shape), and the link
+            // stays short with no new ask; the rest of it is logged as its own line at its end.
+            if (high && holders == 0 && logWhat == null && this.what == CONNECTION_SETUP && what != CONNECTION_SETUP) {
                 setupPart = Burst(watch(), this.what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs(), failed)
-                last = setupPart
-                stretch++
-                this.what = what
-                startedMs = clock()
-                reads = 0; saved = 0; writes = 0; failed = 0
+                logWhat = what
+                logStartedMs = clock()
+                logBase = intArrayOf(reads, saved, writes, failed)
             }
             holders++
             if (!high) works.clear()
@@ -114,6 +118,7 @@ class LinkSpeedHold internal constructor(
                 this.what = what
                 startedMs = clock()
                 reads = 0; saved = 0; writes = 0; failed = 0
+                logWhat = null
                 ask = true
             } else {
                 // The watch may have gone back by itself meanwhile (it does about 6 s after a connection): asked again, not
@@ -158,6 +163,7 @@ class LinkSpeedHold internal constructor(
 
     private fun letGo() {
         val burst: Burst
+        val logged: Burst
         val worked: Set<String>
         synchronized(this) {
             if (holders > 0 || !high) return
@@ -165,13 +171,18 @@ class LinkSpeedHold internal constructor(
             releaser = null
             burst = Burst(watch(), what, startedMs, (lastReleaseMs - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs(), failed)
             last = burst
+            logged = logWhat?.let { w ->
+                Burst(burst.watch, w, logStartedMs, (lastReleaseMs - logStartedMs).coerceAtLeast(0L), reads - logBase[0], saved - logBase[1],
+                    writes - logBase[2], burst.intervalMs, failed - logBase[3])
+            } ?: burst
+            logWhat = null
             worked = works.toSet()
         }
         // No power-saving ask: on Samsung it gives 120 ms, latency 7, and the next short ask from there waits about 6 s
         // (6 events the watch is sure to hear) where the watch's own fast rhythm answers it in 0.2 s. The watch goes
         // back to its own interval by itself.
         log("Link: the watch keeps its own interval after the $what (now ${text(burst.intervalMs)}), nothing asked")
-        report(burst)
+        report(logged)
         runCatching { onLetGo(burst, worked) }.onFailure { log("Link: the end of the $what could not be handled: ${it.message}") }
     }
 

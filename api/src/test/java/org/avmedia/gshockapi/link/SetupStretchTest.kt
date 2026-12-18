@@ -44,7 +44,9 @@ class SetupStretchTest {
             hold.release()
             delay(50)
             // A page read in the setup's grace: a stretch of its own, the link still short (nothing asked again).
+            val n = hold.stretch
             hold.acquire("settings read")
+            assertTrue("the same stretch", hold.sameStretch(n))
             hold.onRead(); hold.onRead(); hold.onRead()
             hold.release()
             delay(500)
@@ -55,6 +57,10 @@ class SetupStretchTest {
             assertTrue("only the setup's own time: ${setup.durationMs}", setup.durationMs < 50)
             assertEquals(3, bursts[1].reads)
             assertEquals(listOf(true), gatt.asks.toList())
+            // Logging only: the stretch stayed one (a setup-time answer is still good for the page read), its end the whole.
+            assertEquals(1L, hold.stretch)
+            assertEquals(5, hold.last!!.reads + hold.last!!.writes)
+            assertEquals(LinkSpeedHold.CONNECTION_SETUP, hold.last!!.what)
         } finally { org.avmedia.gshockapi.log.SyncReport.burstSink = sink }
     }
 
