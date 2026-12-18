@@ -363,9 +363,13 @@ private class GShockManagerImpl(
             }
             .invalid { done.complete(false) }
             .enqueue()
-        val ok = withTimeoutOrNull(CommandTable.REQUEST_TIMEOUT_MS) { done.await() } ?: false
-        // A failed subscription is not taken as made: a second try writes the descriptor again.
-        if (!ok) subscriptions.release(characteristic)
+        var ok = false
+        try {
+            ok = withTimeoutOrNull(CommandTable.REQUEST_TIMEOUT_MS) { done.await() } ?: false
+        } finally {
+            // A failed or given-up subscription is not taken as made: a later try writes the descriptor again.
+            if (!ok) subscriptions.release(characteristic)
+        }
         return ok
     }
 

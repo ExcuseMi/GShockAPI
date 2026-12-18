@@ -14,6 +14,8 @@ import org.junit.rules.Timeout
 private class FlakySubscribeGatt(
     private val failing: Set<UUID>,
     private val failFirst: Int,
+    /** How long a failing try takes (a quick refusal, or a stack that is stuck until its timeout). */
+    private val failAfterMs: Long = 0,
     private val inner: FakeGatt = FakeGatt(),
 ) : LinkGatt by inner {
     val tries = CopyOnWriteArrayList<UUID>()
@@ -21,11 +23,13 @@ private class FlakySubscribeGatt(
     override suspend fun subscribe(characteristic: UUID): Boolean {
         tries += characteristic
         val n = tries.count { it == characteristic }
-        return !(characteristic in failing && n <= failFirst)
+        val fails = characteristic in failing && n <= failFirst
+        if (fails) kotlinx.coroutines.delay(failAfterMs)
+        return !fails
     }
 }
 
-/** A failed subscription is tried once more; one that fails twice is named in the log, not passed over in silence. */
+/** A failed subscription is tried once more; one that still fails is named in the log, not passed over in silence. */
 class SubscriptionRetryTest {
     init { TestLog.install() }
 
@@ -52,6 +56,25 @@ class SubscriptionRetryTest {
         val gatt = FlakySubscribeGatt(setOf(chars[2]), failFirst = 2)
         val link = ready("R2", gatt)
         assertEquals(listOf(chars[2]), link.failedSubscriptions)
-        assertTrue(TestLog.recentEvents().any { "subscriptions failed twice" in it })
+        assertTrue(TestLog.recentEvents().any { "subscriptions failed on this link" in it })
+    }
+
+    @Test fun aSubscriptionThatTimedOutIsNotTriedAgain() = runBlocking {
+        val gatt = FlakySubscribeGatt(setOf(chars[0]), failFirst = 1, failAfterMs = 400)
+        val link = links.open("R3", gatt)
+        link.subscribeFastFailMs = 200
+        check(link.onGattReady().await().ok)
+        assertEquals(listOf(chars[0], chars[1], chars[2]), gatt.tries.toList())
+        assertEquals(listOf(chars[0]), link.failedSubscriptions)
+    }
+
+    @Test fun stuckSubscriptionsEndWithinTheBudgetAndAreLogged() = runBlocking {
+        TestLog.clear()
+        val gatt = FlakySubscribeGatt(chars.toSet(), failFirst = 9, failAfterMs = 60_000)
+        val link = links.open("R4", gatt)
+        link.subscribeBudgetMs = 500
+        check(link.onGattReady().await().ok)
+        assertEquals(chars, link.failedSubscriptions)
+        assertTrue(TestLog.recentEvents().any { "subscriptions failed on this link" in it })
     }
 }

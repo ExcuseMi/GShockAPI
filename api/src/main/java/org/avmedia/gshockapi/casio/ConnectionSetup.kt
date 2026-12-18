@@ -83,7 +83,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         private val SELF_CONNECT_KINDS = setOf(13, 14)
     }
 
-    private enum class Step { IDLE, WAIT_KIND, WAIT_FIRST_28, WAIT_11, WAIT_3B, WAIT_3A, WAIT_23, WAIT_39, DONE }
+    /** ENDED: the step watchdog ([stepTimeoutMs]) ended a setup that did not finish; no workout offer follows it. */
+    private enum class Step { IDLE, WAIT_KIND, WAIT_FIRST_28, WAIT_11, WAIT_3B, WAIT_3A, WAIT_23, WAIT_39, DONE, ENDED }
 
     private var selfConnect = false
     private var condition: List<Int> = emptyList()
@@ -378,7 +379,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /**
      * Ends the setup of this link when a step got no answer for [stepTimeoutMs] (it does not move): the rest of the
-     * setup is left out on this link, nothing is written, and reads no longer wait for it. Started with the setup.
+     * setup is left out on this link (no write-back, no workout offer) and reads no longer wait for it; only the time
+     * step runs, when the app allows it ([timeAtSetup]). Started with the setup.
      */
     private fun watchSteps() {
         stepTimer?.cancel()
@@ -391,8 +393,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
                     if (linkNumber != link || !isRunning() || step == Step.WAIT_FIRST_28) return@launch
                     if (moves == seen) {
                         val at = step
-                        step = Step.DONE
+                        // Not DONE: a half-set-up link gets no workout offer ([afterSetup]).
+                        step = Step.ENDED
                         ConnectionKeepAlive.log("connection setup ended at $at: no answer in ${stepTimeoutMs / 1000} s; the rest of the setup is left out on this link")
+                        // The time still goes, as at the end of a setup, when the app allows it now (its night rule).
+                        if (runCatching { timeAtSetup(lastKind) }.getOrDefault(true)) {
+                            timeStep()
+                            ConnectionKeepAlive.log("time and DST write started after the ended setup")
+                        } else ConnectionKeepAlive.log("time not written after the ended setup (kind ${lastKind ?: "?"})")
                         return@launch
                     }
                 }
@@ -415,7 +423,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         keepAlive.writer.request(CODE_BLE)
     }
 
-    fun onBle(data: String) {
+    fun onBle(data: String): Unit = synchronized(lock) {
         if (step != Step.WAIT_11) return
         val b = bytes(data)
         if (b.size < 6 || b[0] != CODE_BLE) return
@@ -435,7 +443,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         keepAlive.writer.request(CODE_NAME)
     }
 
-    fun on23(data: String) {
+    fun on23(data: String): Unit = synchronized(lock) {
         if (step != Step.WAIT_23) return
         val b = bytes(data)
         if (b.firstOrNull() != CODE_NAME) return
@@ -475,7 +483,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         }
     }
 
-    fun on3b(data: String) {
+    fun on3b(data: String): Unit = synchronized(lock) {
         if (step != Step.WAIT_3B) return
         val b = bytes(data)
         if (b.firstOrNull() != CODE_3B) return
@@ -485,7 +493,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         keepAlive.writer.request(CODE_3A)
     }
 
-    fun on3a(data: String) {
+    fun on3a(data: String): Unit = synchronized(lock) {
         if (step != Step.WAIT_3A) return
         val b = bytes(data)
         if (b.size < 10 || b[0] != CODE_3A) return
@@ -555,6 +563,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         val value = bytes(data).getOrNull(1) ?: return
         if (busy()) {
             deferredTime = data
+            // An answer all the same: the step watchdog does not end the setup while it waits for the transfer.
+            moves++
             ConnectionKeepAlive.log("39 %02X received during a transfer: answered when it ends".format(value))
             return
         }

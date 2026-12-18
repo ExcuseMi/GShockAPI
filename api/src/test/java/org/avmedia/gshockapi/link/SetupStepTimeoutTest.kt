@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.avmedia.gshockapi.casio.CasioConstants
 import org.avmedia.gshockapi.casio.WatchLink as SingleWatchLink
 import org.avmedia.gshockapi.log.TestLog
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,9 +41,16 @@ class SetupStepTimeoutTest {
     @Test fun aStepWithoutAnswerEndsTheSetupAfterItsTime() = runBlocking {
         TestLog.clear()
         val link = started(FakeGatt(), 200)
-        assertTrue(link.connection.setup.isRunning())
-        waitUntil("the setup ended", 3_000) { !link.connection.setup.isRunning() }
+        val setup = link.connection.setup
+        var offered = false
+        setup.afterSetup = { offered = true }
+        assertTrue(setup.isRunning())
+        waitUntil("the setup ended", 3_000) { !setup.isRunning() }
         assertTrue(TestLog.recentEvents().any { "connection setup ended at WAIT_11" in it })
+        // The time still goes; a half-set-up link gets no workout offer from its next 0x28.
+        assertTrue(TestLog.recentEvents().any { "time and DST write started after the ended setup" in it })
+        setup.on28(clear28)
+        assertFalse("no workout offer after an ended setup", offered)
     }
 
     @Test fun aSetupThatMovesIsNotEnded() = runBlocking {

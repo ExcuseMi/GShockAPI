@@ -41,4 +41,21 @@ class AlarmFramesTest {
         val got = withTimeout(3_000) { alarms.await() }
         assertEquals(listOf(7, 8, 9, 10, 11), got.map { it.hour })
     }
+
+    @Test fun theH5600LayoutOfOnePlusThreeAlarmsKeepsItsOrder(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "AL2", gatt)
+        a.watchInfo.setNameAndModel("CASIO DW-H5600")
+        assertEquals(4, a.watchInfo.info.alarmCount)
+        val alarms = async { a.io.alarms.request() }
+        waitUntil("15 asked") { gatt.writes() == listOf("w 15") }
+        a.dispatcher.onReceived("15 40 40 05 00")
+        answer(a, "15 40 40 06 0F")
+        waitUntil("16 asked") { gatt.writes() == listOf("w 15", "w 16") }
+        // A second 15 between them (sent by the watch itself) takes alarm 1's place again.
+        a.dispatcher.onReceived("15 40 40 06 0F")
+        answer(a, "16 00 40 0C 00 00 40 12 1E 00 40 16 2D")
+        val got = withTimeout(3_000) { alarms.await() }
+        assertEquals(listOf(6, 12, 18, 22), got.map { it.hour })
+    }
 }

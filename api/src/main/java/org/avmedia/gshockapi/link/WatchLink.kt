@@ -322,6 +322,12 @@ class WatchLink internal constructor(
     /** Extra steps of the setup after the subscriptions (protocol reads and writes), run inside the setup job. */
     @Volatile var protocolSetup: suspend JobScope.() -> Unit = {}
 
+    /** How long this link's subscriptions may take ([SUBSCRIBE_BUDGET_MS]); a test seam. */
+    @Volatile internal var subscribeBudgetMs: Long = SUBSCRIBE_BUDGET_MS
+
+    /** A subscription that failed faster than this is tried once more ([SUBSCRIBE_FAST_FAIL_MS]); a test seam. */
+    @Volatile internal var subscribeFastFailMs: Long = SUBSCRIBE_FAST_FAIL_MS
+
     /** Characteristic subscriptions that failed in the last setup, for the log. */
     @Volatile var failedSubscriptions: List<UUID> = emptyList()
         private set
@@ -362,17 +368,29 @@ class WatchLink internal constructor(
         fast.hold("connection setup") {
             val g = gatt
             val failed = mutableListOf<UUID>()
+            // The loop stays inside the setup job's deadline, so the failed ones are always said.
+            val until = System.currentTimeMillis() + subscribeBudgetMs
+            suspend fun subscribeInTime(uuid: UUID): Boolean {
+                val left = until - System.currentTimeMillis()
+                return left > 0 && (kotlinx.coroutines.withTimeoutOrNull(left) { g.subscribe(uuid) } ?: false)
+            }
             for (uuid in g.notifiable()) {
-                if (g.subscribe(uuid)) continue
-                // One more try (a descriptor write can fail while the phone bonds): without it no answer of that
-                // characteristic comes on this link, and every read waits its whole time.
-                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("subscription to ${uuid.toString().substring(4, 8)} failed, tried once more")
-                if (!g.subscribe(uuid)) failed += uuid
+                val started = System.currentTimeMillis()
+                if (subscribeInTime(uuid)) continue
+                val name = uuid.toString().substring(4, 8)
+                // One more try after a quick refusal (a descriptor write can fail while the phone bonds): without it no
+                // answer of that characteristic comes on this link. Not after a timeout: the stack is stuck then.
+                if (System.currentTimeMillis() - started < subscribeFastFailMs) {
+                    org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("subscription to $name failed, tried once more")
+                    kotlinx.coroutines.delay(SUBSCRIBE_RETRY_DELAY_MS)
+                    if (subscribeInTime(uuid)) continue
+                }
+                failed += uuid
             }
             failedSubscriptions = failed
             if (failed.isNotEmpty()) {
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-                    "subscriptions failed twice: ${failed.joinToString { it.toString().substring(4, 8) }}; the link goes on without their notifications",
+                    "subscriptions failed on this link: ${failed.joinToString { it.toString().substring(4, 8) }}; the link goes on without their notifications",
                 )
             }
             protocolSetup()
@@ -404,6 +422,15 @@ class WatchLink internal constructor(
         frames.close("The link to the watch was closed.")
     }
 }
+
+/** How long the subscriptions of a link may take, inside the setup job's [WatchJobQueue.SETUP_DEADLINE_MS]. */
+private const val SUBSCRIBE_BUDGET_MS = 25_000L
+
+/** A subscription that failed faster than this was refused (not stuck): it is tried once more. */
+private const val SUBSCRIBE_FAST_FAIL_MS = 2_000L
+
+/** The pause before that second try. */
+private const val SUBSCRIBE_RETRY_DELAY_MS = 300L
 
 /** The setup's time write: the first try and one more. */
 private const val TIME_WRITE_TRIES = 2
