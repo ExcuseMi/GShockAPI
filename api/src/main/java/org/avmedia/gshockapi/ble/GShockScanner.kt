@@ -48,7 +48,6 @@ object GShockScanner {
 
         val bluetoothAdapter =
             (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        val bleScanner = bluetoothAdapter.bluetoothLeScanner
 
         val scanSettings =
             ScanSettings.Builder()
@@ -68,7 +67,10 @@ object GShockScanner {
                 Timber.i("GShockScanner: scan loop started")
 
                 while (isActive) {
-                    if (!isBluetoothOn()) {
+                    // Taken for each window: with Bluetooth off at the start it is null, and it stays null for good when
+                    // taken once (no watch was found after Bluetooth came on).
+                    val bleScanner = if (isBluetoothOn()) bluetoothAdapter?.bluetoothLeScanner else null
+                    if (bleScanner == null) {
                         Timber.w("GShockScanner: Bluetooth not enabled, waiting...")
                         delay(BLUETOOTH_RETRY_DELAY_MS)
                         continue
@@ -103,19 +105,11 @@ object GShockScanner {
 
                     Timber.d("GShockScanner: scan window opening")
                     try {
-                        try {
-                            bleScanner?.startScan(scanFilters, scanSettings, scanCallback)
-                        } catch (e: SecurityException) {
-                            Timber.e(e, "GShockScanner: missing BLE scan permission")
-                        }
+                        scanCall("start") { bleScanner.startScan(scanFilters, scanSettings, scanCallback) }
 
                         delay(SCAN_DURATION_MS)
                     } finally {
-                        try {
-                            bleScanner?.stopScan(scanCallback)
-                        } catch (e: SecurityException) {
-                            Timber.e(e, "GShockScanner: missing BLE scan permission")
-                        }
+                        scanCall("stop") { bleScanner.stopScan(scanCallback) }
                     }
                     Timber.d("GShockScanner: scan window closed, pausing ${SCAN_INTERVAL_MS}ms")
 
@@ -185,3 +179,19 @@ object GShockScanner {
     private const val SCAN_INTERVAL_MS = 3_000L
     private const val BLUETOOTH_RETRY_DELAY_MS = 10_000L
 }
+
+/**
+ * A start or stop of the scanner. Bluetooth switched off meanwhile makes it throw IllegalStateException ("BT Adapter
+ * is not turned ON"); uncaught on the scan loop it crashed the app. False when it threw.
+ */
+internal inline fun scanCall(what: String, call: () -> Unit): Boolean =
+    try {
+        call()
+        true
+    } catch (e: SecurityException) {
+        Timber.e(e, "GShockScanner: missing BLE scan permission ($what)")
+        false
+    } catch (e: Exception) {
+        Timber.w("GShockScanner: scan $what failed: ${e.javaClass.simpleName}: ${e.message}")
+        false
+    }

@@ -362,8 +362,19 @@ class WatchLink internal constructor(
         fast.hold("connection setup") {
             val g = gatt
             val failed = mutableListOf<UUID>()
-            for (uuid in g.notifiable()) if (!g.subscribe(uuid)) failed += uuid
+            for (uuid in g.notifiable()) {
+                if (g.subscribe(uuid)) continue
+                // One more try (a descriptor write can fail while the phone bonds): without it no answer of that
+                // characteristic comes on this link, and every read waits its whole time.
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("subscription to ${uuid.toString().substring(4, 8)} failed, tried once more")
+                if (!g.subscribe(uuid)) failed += uuid
+            }
             failedSubscriptions = failed
+            if (failed.isNotEmpty()) {
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
+                    "subscriptions failed twice: ${failed.joinToString { it.toString().substring(4, 8) }}; the link goes on without their notifications",
+                )
+            }
             protocolSetup()
         }
     }
@@ -389,6 +400,8 @@ class WatchLink internal constructor(
     internal fun close() {
         tracked = false
         jobs.close("The link to the watch was closed.")
+        // Its frame loop ends too (it held this link on the registry's scope for as long as the process lived).
+        frames.close("The link to the watch was closed.")
     }
 }
 

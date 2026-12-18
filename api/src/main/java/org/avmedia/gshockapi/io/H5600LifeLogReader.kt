@@ -11,6 +11,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.link.WatchLink
@@ -926,7 +928,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         var last: kotlinx.coroutines.Deferred<org.avmedia.gshockapi.casio.Outcome>? = null
         while (true) {
             // While the watch is quiet (preparing, between blocks) a more urgent job does not wait for its next message.
-            val got = withTimeoutOrNull(IDLE_TURN_MS.milliseconds) { transfer.outbox.receiveCatching() }
+            // A select, not a receive inside a timeout: a timeout that ends just as a write is taken would lose that write.
+            val got = transfer.outbox.receiveOrIdle(IDLE_TURN_MS)
             if (got == null) {
                 yieldTurn(transfer, job)
                 continue
@@ -1177,3 +1180,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
 /** The bytes of a notification as the protocol hands it on ("0x28 06 1D"). */
 internal fun h5600Bytes(hex: String): ByteArray = Utils.byteArrayOfIntArray(Utils.toIntArray(hex).toIntArray())
+
+/**
+ * The next element of the channel, or null when none came within [idleMs]. Never loses an element: a `receive` inside
+ * `withTimeoutOrNull` can take an element and then be cancelled by the timeout in the same moment, and the element is
+ * gone (the kotlinx documentation says so); in a select the receive and the timeout are one choice.
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal suspend fun <T> kotlinx.coroutines.channels.ReceiveChannel<T>.receiveOrIdle(idleMs: Long): kotlinx.coroutines.channels.ChannelResult<T>? =
+    select {
+        onReceiveCatching { it }
+        onTimeout(idleMs) { null }
+    }

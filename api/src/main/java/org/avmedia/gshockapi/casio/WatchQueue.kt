@@ -82,6 +82,15 @@ class WatchQueue(
         }
     }
 
+    /**
+     * The link is gone for good: what waits fails and the frame loop ends. Without it the loop waited for ever on the
+     * link registry's shared scope and kept the whole closed link (one per released connection).
+     */
+    fun close(reason: String) {
+        items.close()
+        clear(reason)
+    }
+
     /** A notification came in on [characteristic]. Only the all-features characteristic can answer a read. */
     fun onNotification(characteristic: UUID, bytes: ByteArray) {
         if (characteristic != CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID || bytes.isEmpty()) return

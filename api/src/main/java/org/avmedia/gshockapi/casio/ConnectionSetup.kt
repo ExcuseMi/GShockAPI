@@ -30,6 +30,12 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         /** How long a setup held for a known busy watch waits for its `0x28` answer before it reads it once more ([ConnectionSetup.heldRereadMs]). */
         const val HELD_REREAD_MS = 5_000L
 
+        /**
+         * How long one step of the setup waits for the watch's answer before the setup ends on that link
+         * ([ConnectionSetup.stepTimeoutMs]). Well above a read's 10 s and the `39 03` to `39 02` wait (about 13 s seen).
+         */
+        const val STEP_TIMEOUT_MS = 60_000L
+
         /** A held setup ([heldKind]) and the `0x28` [c]: true clear (it starts), false still set, null not an `0x28`. Pure. */
         internal fun heldSetupAfter(c: List<Int>): Boolean? {
             if (c.firstOrNull() != CODE_CONDITION) return null
@@ -82,7 +88,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     private var selfConnect = false
     private var condition: List<Int> = emptyList()
 
+    /** Counts the setup's moves (a new step, a `39` value): the step watchdog ([stepTimeoutMs]) sees whether it moved. */
+    @Volatile private var moves = 0
+
     @Volatile private var step = Step.IDLE
+        set(value) {
+            field = value
+            moves++
+        }
     private var reconnectKind = false
     private var workoutsOffered = false
 
@@ -135,6 +148,15 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      * A test seam.
      */
     @Volatile var firstConditionWaitMs: Long = FIRST_CONDITION_WAIT_MS
+
+    /**
+     * How long one step may wait for its answer ([STEP_TIMEOUT_MS]). A read that timed out or was refused, or an answer
+     * too short for its step, left the setup at that step for the whole link: no time write, and every settings read
+     * and transfer waited 20 s for it first. A test seam.
+     */
+    @Volatile var stepTimeoutMs: Long = STEP_TIMEOUT_MS
+
+    private var stepTimer: kotlinx.coroutines.Job? = null
 
     private val timers = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
 
@@ -251,8 +273,10 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     fun reset() = synchronized(lock) {
         firstTimer?.cancel()
         rereadTimer?.cancel()
+        stepTimer?.cancel()
         firstTimer = null
         rereadTimer = null
+        stepTimer = null
         heldAnswers = 0
         linkNumber++
         framesThisLink = 0
@@ -352,8 +376,33 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         startHeld(held, "the watch's hold ended: the held connection setup starts")
     }
 
+    /**
+     * Ends the setup of this link when a step got no answer for [stepTimeoutMs] (it does not move): the rest of the
+     * setup is left out on this link, nothing is written, and reads no longer wait for it. Started with the setup.
+     */
+    private fun watchSteps() {
+        stepTimer?.cancel()
+        val link = linkNumber
+        stepTimer = timers.launch {
+            while (true) {
+                val seen = moves
+                kotlinx.coroutines.delay(stepTimeoutMs)
+                synchronized(lock) {
+                    if (linkNumber != link || !isRunning() || step == Step.WAIT_FIRST_28) return@launch
+                    if (moves == seen) {
+                        val at = step
+                        step = Step.DONE
+                        ConnectionKeepAlive.log("connection setup ended at $at: no answer in ${stepTimeoutMs / 1000} s; the rest of the setup is left out on this link")
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
     /** The setup of a link of [kind], from its first step. */
     private fun startSetup(kind: Int) {
+        watchSteps()
         reconnectKind = kind in ALWAYS_CONNECT_KINDS
         selfConnect = kind in SELF_CONNECT_KINDS
         // A self-connecting kind writes no 0x11 (it holds the link-end flag), no 0x3A, no 0x3B.
@@ -510,6 +559,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             return
         }
         ConnectionKeepAlive.log("39 %02X received".format(value))
+        moves++
         when (value) {
             0 -> if (timeChangeAllowed()) answer(3) else answer(5)
             2 -> {

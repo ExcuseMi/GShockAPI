@@ -391,7 +391,8 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         recent(key, accept)?.let { saved(code, "answered just before"); return it }
         val other = synchronized(lock) { asked[key]?.takeIf { it.deferred.isActive } ?: current?.takeIf { it.key == key && it.deferred.isActive } } ?: return null
         val frame = try {
-            await(other, timeoutMs, code)
+            // A joiner's own time limit ends only its own wait: the read it joined goes on for its owner.
+            await(other, timeoutMs, code, owner = false)
         } catch (e: NoAnswer) {
             // That read never went out (it ended in the queue): this one asks for itself.
             if (!other.wentOut) return null
@@ -408,17 +409,17 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         ConnectionKeepAlive.log("read 0x%02X: %s, no request of its own".format(code, how))
     }
 
-    private suspend fun await(pending: Pending, timeoutMs: Long, code: Int): IntArray {
+    private suspend fun await(pending: Pending, timeoutMs: Long, code: Int, owner: Boolean = true): IntArray {
         if (withTimeoutOrNull(queueWaitMs) { pending.sent.await() } == null) {
             ConnectionKeepAlive.log("read 0x%02X: not sent within %d s".format(code, queueWaitMs / 1000))
-            pending.deferred.completeExceptionally(NoAnswer(code))
+            if (owner) pending.deferred.completeExceptionally(NoAnswer(code))
             throw NoAnswer(code)
         }
         val reply = withTimeoutOrNull(timeoutMs) { pending.deferred.await() }
         if (reply != null) return reply
-        ConnectionKeepAlive.log("read 0x%02X: no answer within %d ms".format(code, timeoutMs))
+        ConnectionKeepAlive.log("read 0x%02X: no answer within %d ms".format(code, timeoutMs) + if (owner) "" else " (a joined read; its owner waits on)")
         // readers that joined it retry on their own
-        pending.deferred.completeExceptionally(NoAnswer(code))
+        if (owner) pending.deferred.completeExceptionally(NoAnswer(code))
         throw NoAnswer(code)
     }
 
@@ -436,6 +437,12 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
             // A frame the watch sent by itself, of a code an answer was kept for: that answer may be old now.
             forgetCode(wire[0])
             if (pending == null) return false
+        }
+        // The read's own request has not gone out yet (it waits for its turn behind another job): an answer now is that
+        // job's (a LifeLog setup's GET 43, a time read's 1D), never this read's.
+        if (!pending.wentOut) {
+            if (wire[0] == pending.code) forgetCode(wire[0])
+            return false
         }
         val ints = unwrapEnvelope(watchLink.watchInfo.info.protocol, data, pending.code)
             ?.also { ConnectionKeepAlive.log("read 0x%02X: 0x28 envelope unwrapped by the AnalogueProtocol rule".format(pending.code)) }

@@ -30,6 +30,12 @@ open class LinkSubscriptions {
     @Synchronized
     fun claim(uuid: UUID): Boolean = subscribed.add(uuid)
 
+    /** The subscription of [uuid] failed: a later try on this link writes its descriptor again. */
+    @Synchronized
+    fun release(uuid: UUID) {
+        subscribed.remove(uuid)
+    }
+
     @Synchronized
     fun clear() = subscribed.clear()
 

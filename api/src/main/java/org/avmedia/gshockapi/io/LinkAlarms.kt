@@ -14,12 +14,19 @@ import timber.log.Timber
 @RequiresApi(Build.VERSION_CODES.O)
 class LinkAlarms internal constructor(private val link: WatchLink) {
     private val alarms = LinkAnswer<ArrayList<Alarm>>()
-    private val received = ArrayList<Alarm>()
+    private val lock = Any()
+
+    /** This read's alarm 1 (the `15` frame) and the others (the `16` frame), each the last one that came. */
+    private var first: List<Alarm>? = null
+    private var rest: List<Alarm>? = null
 
     suspend fun request(): ArrayList<Alarm> =
         link.cache.request("GET_ALARMS") {
             alarms.ask("read alarms") {
-                synchronized(received) { received.clear() }
+                synchronized(lock) {
+                    first = null
+                    rest = null
+                }
                 sendToWatch()
             }
         }
@@ -32,14 +39,28 @@ class LinkAlarms internal constructor(private val link: WatchLink) {
         link.cache.set("GET_ALARMS") { sendToWatchSet("{action: \"SET_ALARMS\", value: ${Gson().toJson(list)} }") }
     }
 
-    /** `15` (the first alarm) goes first, `16` (the others) after it, in whichever order they came. */
+    /**
+     * `15` (the first alarm) goes first, `16` (the others) after it, in whichever order they came. Each frame takes its
+     * own place: a second `15` (a late answer of an earlier read, or one the watch sent by itself) replaces the first
+     * instead of adding a doubled alarm 1 that shifted the list.
+     */
     fun onReceived(data: String) {
         val parsed = AlarmsIOFunctional.parseReceivedAlarms(data, link.watchInfo.info)
-        val complete = synchronized(received) {
-            received.addAll(if (parsed.size == 1) 0 else received.size, parsed)
-            if (AlarmsIOFunctional.isAlarmCountComplete(received.size, link.watchInfo.info.alarmCount)) ArrayList(received) else null
+        val code = runCatching { org.avmedia.gshockapi.utils.Utils.toIntArray(data).firstOrNull() }.getOrNull()
+        val count = link.watchInfo.info.alarmCount
+        val complete = synchronized(lock) {
+            // Before, a single alarm was taken as the 15 frame: the frame's own code says it.
+            val isRest = if (code == ALARMS_REST || code == ALARM_FIRST) code == ALARMS_REST else parsed.size != 1
+            if (isRest) rest = parsed else first = parsed
+            val all = (first ?: emptyList()) + (rest ?: emptyList())
+            if (first != null && AlarmsIOFunctional.isAlarmCountComplete(all.size, count)) ArrayList(all) else null
         }
         complete?.let { alarms.complete(it) }
+    }
+
+    private companion object {
+        const val ALARM_FIRST = 0x15
+        const val ALARMS_REST = 0x16
     }
 
     /** The read of this link's alarms ("GET_ALARMS"). */

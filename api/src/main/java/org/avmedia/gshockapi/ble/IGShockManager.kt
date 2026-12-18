@@ -363,7 +363,10 @@ private class GShockManagerImpl(
             }
             .invalid { done.complete(false) }
             .enqueue()
-        return withTimeoutOrNull(CommandTable.REQUEST_TIMEOUT_MS) { done.await() } ?: false
+        val ok = withTimeoutOrNull(CommandTable.REQUEST_TIMEOUT_MS) { done.await() } ?: false
+        // A failed subscription is not taken as made: a second try writes the descriptor again.
+        if (!ok) subscriptions.release(characteristic)
+        return ok
     }
 
     @SuppressLint("MissingPermission")

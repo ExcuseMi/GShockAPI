@@ -19,18 +19,25 @@ interface WatchWriter {
     fun writeLinkLoss(level: Int)
 }
 
-/** The writer of one link: every write is a command job on that link, so it reaches only that link's watch. */
+/**
+ * The writer of one link: every write is a command job on that link, so it reaches only that link's watch. Each one
+ * answers a frame of the link it came on: it ends with that link ([org.avmedia.gshockapi.link.OnDisconnect.CANCEL]), and
+ * one asked while the link is down is not made. Before, they waited for the next link and went out there before its own
+ * `0x10` exchange (an old `0x11` or `39 03` for a question the watch had not asked on that link).
+ */
 internal class LinkWriter(private val link: org.avmedia.gshockapi.link.WatchLink) : WatchWriter {
-    override fun writeAllFeatures(bytes: ByteArray) {
-        link.command(GetSetMode.SET, bytes)
-    }
+    override fun writeAllFeatures(bytes: ByteArray) = command(GetSetMode.SET, bytes)
 
-    override fun request(code: Int) {
-        link.command(GetSetMode.GET, byteArrayOf(code.toByte()))
-    }
+    override fun request(code: Int) = command(GetSetMode.GET, byteArrayOf(code.toByte()))
 
-    override fun writeLinkLoss(level: Int) {
-        link.command(GetSetMode.SET, linkLossFrame(level))
+    override fun writeLinkLoss(level: Int) = command(GetSetMode.SET, linkLossFrame(level))
+
+    private fun command(handle: GetSetMode, bytes: ByteArray) {
+        if (link.state.value == org.avmedia.gshockapi.link.LinkState.DISCONNECTED) {
+            ConnectionKeepAlive.log("%s 0x%02X not made: the link it answered is gone".format(handle.name.lowercase(), (bytes.firstOrNull()?.toInt() ?: 0) and 0xFF))
+            return
+        }
+        link.command(handle, bytes, org.avmedia.gshockapi.link.OnDisconnect.CANCEL)
     }
 }
 
