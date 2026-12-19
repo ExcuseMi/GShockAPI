@@ -12,6 +12,9 @@ import timber.log.Timber
 object BleTestLog {
     @Volatile var enabled: Boolean = false
 
+    /** The button info's BTN_TEST lines (a pending request replaced, a reply with none pending): off by default too. */
+    @Volatile var buttons: Boolean = false
+
     fun advertisement(result: ScanResult) {
         if (!enabled) return
         val name = result.scanRecord?.deviceName ?: result.device?.name ?: return
