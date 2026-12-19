@@ -12,6 +12,8 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import org.avmedia.gshockapi.IGShockAPI
+import org.avmedia.gshockapi.log.LogAddress
+import timber.log.Timber
 import java.util.UUID
 import java.util.regex.Pattern
 
@@ -21,6 +23,9 @@ object GShockPairingManager {
 
     // Constant for the name pattern to avoid hardcoded literals
     private const val DEVICE_NAME_PATTERN: String = "CASIO.*"
+
+    /** The most legacy removals of one address (each removes one association). */
+    private const val MAX_LEGACY_REMOVALS = 8
 
     @RequiresApi(Build.VERSION_CODES.O)
     @SuppressLint("MissingPermission")
@@ -104,23 +109,31 @@ object GShockPairingManager {
             context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as? CompanionDeviceManager
                 ?: return
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val association =
-                    deviceManager.myAssociations.find {
-                        it.deviceMacAddress?.toString().equals(address, ignoreCase = true)
-                    }
-                if (association != null) {
-                    deviceManager.disassociate(association.id)
-                    return
-                }
+        // Every association of the address: a watch associated twice (added again while it was paired) keeps none.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val ids =
+                runCatching {
+                    deviceManager.myAssociations
+                        .filter { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }
+                        .map { it.id }
+                }.getOrDefault(emptyList())
+            ids.forEach { id ->
+                runCatching { deviceManager.disassociate(id) }
+                    .onFailure { Timber.w("Removing association $id of ${LogAddress.short(address)} failed: ${it.message}") }
             }
+            if (ids.isNotEmpty()) return
+        }
 
-            // Fallback for API < 33 or if association info was not found
+        // Fallback for API < 33 or if association info was not found: the legacy call removes one at a time.
+        repeat(MAX_LEGACY_REMOVALS) {
             @Suppress("DEPRECATION")
-            deviceManager.disassociate(address)
-        } catch (e: Exception) {
-            // Log error if needed, but keeping your logic of ignoring
+            val left =
+                runCatching { deviceManager.associations.any { it.equals(address, ignoreCase = true) } }
+                    .getOrDefault(it == 0)
+            if (!left) return
+            @Suppress("DEPRECATION")
+            val removed = runCatching { deviceManager.disassociate(address) }.isSuccess
+            if (!removed) return
         }
     }
 

@@ -16,6 +16,9 @@ class LinkButtonInfo internal constructor(private val link: WatchLink, private v
     companion object {
         /** An answer this old is not shared any more: init asks again. */
         const val SHARE_WINDOW_MS = 30_000L
+
+        /** The BTN_TEST lines (a pending request replaced, a reply with none pending): off by default, like BleTestLog. */
+        @Volatile var testLog: Boolean = false
     }
 
     private data class State(
@@ -57,10 +60,10 @@ class LinkButtonInfo internal constructor(private val link: WatchLink, private v
                 val deferred = CompletableDeferred<IO.WatchButton>()
                 synchronized(this) {
                     if (state.deferredResult != null) {
-                        Timber.w("BTN_TEST replacing a pending button request; the earlier one can no longer be answered")
+                        if (testLog) Timber.w("BTN_TEST replacing a pending button request; the earlier one can no longer be answered")
                     }
                     state = state.copy(deferredResult = deferred)
-                    Timber.i("BTN_TEST request pending=true")
+                    if (testLog) Timber.i("BTN_TEST request pending=true")
                 }
                 try {
                     Timber.i("Sending button info request (0x$key)")
@@ -109,7 +112,7 @@ class LinkButtonInfo internal constructor(private val link: WatchLink, private v
                     answer = Answer(button, clock())
                     synchronized(this) {
                         if (state.deferredResult == null) {
-                            Timber.w("BTN_TEST reply dropped: no request was pending")
+                            if (testLog) Timber.w("BTN_TEST reply dropped: no request was pending")
                         }
                         state.deferredResult?.complete(button)
                         state = state.copy(deferredResult = null)
