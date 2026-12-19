@@ -45,7 +45,7 @@ class LinkIO internal constructor(private val link: WatchLink) {
      */
     private fun onRunActions(data: String) {
         if (data == "0x0A 02" && link.watchInfo.info.alwaysConnected) {
-            timber.log.Timber.i("Run actions triggered by always-connected watch ${link.key}")
+            timber.log.Timber.i("Run actions triggered by always-connected watch ${org.avmedia.gshockapi.log.LogAddress.short(link.key)}")
             org.avmedia.gshockapi.ProgressEvents.onNext("RunActions", null, link.watchInfo.address.ifEmpty { if (link.tracked) link.key else null })
         }
     }

@@ -93,7 +93,7 @@ object GShockScanner {
 
                                 val info = DeviceInfo(name, address)
                                 if (filter(info)) {
-                                    Timber.i("GShockScanner: matched $address ($name)")
+                                    Timber.i("GShockScanner: matched ${org.avmedia.gshockapi.log.LogAddress.short(address)} ($name)")
                                     onDeviceFound(info)
                                 }
                             }
@@ -160,7 +160,7 @@ object GShockScanner {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 scanner.startScan(filters, settings, pendingIntent)
-                Timber.i("GShockScanner: Started fallback PendingIntent scan for ${addresses.size} device(s): $addresses")
+                Timber.i("GShockScanner: Started fallback PendingIntent scan for ${addresses.size} device(s): ${org.avmedia.gshockapi.log.LogAddress.short(addresses)}")
             }
         } catch (e: Exception) {
             Timber.e(e, "GShockScanner: Failed to start fallback scan")

@@ -55,7 +55,7 @@ object MtgB1000TimeIO {
     @RequiresApi(Build.VERSION_CODES.O)
     suspend fun setSecondDial(link: org.avmedia.gshockapi.link.WatchLink) {
         try {
-            Timber.i("MtgB1000TimeIO: starting second dial sequence (${link.key})")
+            Timber.i("MtgB1000TimeIO: starting second dial sequence (${org.avmedia.gshockapi.log.LogAddress.short(link.key)})")
 
             // ResetSequence start
             link.command(GetSetMode.SET, RESET_SEQUENCE_START)

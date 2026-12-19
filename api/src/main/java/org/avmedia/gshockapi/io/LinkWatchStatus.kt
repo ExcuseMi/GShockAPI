@@ -52,6 +52,6 @@ class LinkWatchStatus internal constructor(private val link: WatchLink) {
 
     fun onError(data: String) {
         error = data
-        Timber.d("LinkWatchStatus ${link.key}: error $data")
+        Timber.d("LinkWatchStatus ${org.avmedia.gshockapi.log.LogAddress.short(link.key)}: error $data")
     }
 }

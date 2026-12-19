@@ -63,7 +63,7 @@ class LinkMipTime internal constructor(private val link: org.avmedia.gshockapi.l
         val nowMs = timeMs ?: Clock.systemDefaultZone().millis()
         val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZoneId.systemDefault())
 
-        Timber.i("GwBx5600TimeIO.set (${link.key}): $now")
+        Timber.i("GwBx5600TimeIO.set (${org.avmedia.gshockapi.log.LogAddress.short(link.key)}): $now")
 
         // ---------------------------------------------------------------------
         // Step 1/4: Time-Slot Data & DST Watch State Block Query (0x05 -> 0x02)

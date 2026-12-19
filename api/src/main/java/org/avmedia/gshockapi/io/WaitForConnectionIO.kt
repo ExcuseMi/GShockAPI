@@ -92,7 +92,7 @@ object WaitForConnectionIO {
         try {
             return withTimeout(CONNECTION_TIMEOUT_MS) { deferred.await() }
         } catch (timeout: TimeoutCancellationException) {
-            Timber.e("Timed out waiting for GATT connection setup of $address")
+            Timber.e("Timed out waiting for GATT connection setup of ${org.avmedia.gshockapi.log.LogAddress.short(address)}")
             Connection.breakWait(address)
             throw IllegalStateException("Timed out waiting for watch connection", timeout)
         } finally {

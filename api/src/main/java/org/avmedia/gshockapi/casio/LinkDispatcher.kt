@@ -27,7 +27,7 @@ class LinkDispatcher internal constructor(private val link: WatchLink) {
         // The answer to a settings read that waits goes to that read; everything else is dispatched as usual.
         if (link.rawSettings.offer(data)) return
         val key = protocol.linkKey(link, data, source) ?: return
-        Timber.d("LinkDispatcher ${link.key}: key $key, data $data")
+        Timber.d("LinkDispatcher ${org.avmedia.gshockapi.log.LogAddress.short(link.key)}: key $key, data $data")
         val handler = protocol.linkHandlers(link)[key]
         if (handler == null) {
             Timber.e("No handler registered for key: $key")
@@ -55,7 +55,7 @@ class LinkDispatcher internal constructor(private val link: WatchLink) {
         val action = runCatching { JSONObject(message).getString("action") }.getOrNull()
         val sender = action?.let { link.io.senders[it] }
         if (sender == null) {
-            Timber.e("LinkDispatcher ${link.key}: no sender for $message")
+            Timber.e("LinkDispatcher ${org.avmedia.gshockapi.log.LogAddress.short(link.key)}: no sender for $message")
             return
         }
         sender(message)

@@ -194,7 +194,7 @@ class LinkGmwStatus internal constructor(private val link: WatchLink) {
             inbox = null
         }
         last = r
-        ConnectionKeepAlive.log("watch status of ${link.watchInfo.name.ifBlank { link.key }}: ${r.line()}")
+        ConnectionKeepAlive.log("watch status of ${link.watchInfo.name.ifBlank { org.avmedia.gshockapi.log.LogAddress.short(link.key) }}: ${r.line()}")
         if (r.bars != null) link.cache.put(CACHE_KEY, r)
         return r
     }
@@ -230,7 +230,7 @@ class LinkGmwStatus internal constructor(private val link: WatchLink) {
         val b = r.bars?.let { GmwBattery(GmwFrames.percentOf(it), GmwBattery.Source.WATCH_STATUS, it, "") }
             ?: GmwBattery(fallback(), GmwBattery.Source.CONDITION, null, "the watch status transfer ${r.error ?: "gave no battery byte"}")
         lastBattery = b
-        ConnectionKeepAlive.log("battery of ${link.watchInfo.name.ifBlank { link.key }}: ${b.line()}")
+        ConnectionKeepAlive.log("battery of ${link.watchInfo.name.ifBlank { org.avmedia.gshockapi.log.LogAddress.short(link.key) }}: ${b.line()}")
         return b
     }
 

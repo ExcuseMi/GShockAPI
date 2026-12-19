@@ -182,8 +182,8 @@ object Connection {
                 val manager = IGShockManager(appContext, { link }, org.avmedia.gshockapi.casio.LinkSubscriptions())
                     .also { it.setDataCallback(lastDataCallback) }
                 made = manager
-                Timber.i("Created BLE manager for watch $address")
-                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection opened for $address beside ${others.keys.joinToString().ifEmpty { "none" }}")
+                Timber.i("Created BLE manager for watch ${org.avmedia.gshockapi.log.LogAddress.short(address)}")
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection opened for ${org.avmedia.gshockapi.log.LogAddress.short(address)} beside ${org.avmedia.gshockapi.log.LogAddress.short(others.keys).ifEmpty { "none" }}")
                 Other(manager, link).also { others[key(address)] = it }
             }
         }
@@ -191,8 +191,8 @@ object Connection {
     /** Ends the connection of a watch on its own link: its jobs end, its link is forgotten. */
     private fun releaseOther(address: String, why: String) {
         val other = others.remove(key(address)) ?: return
-        Timber.i("Releasing BLE manager of $address")
-        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection closed for $address ($why)")
+        Timber.i("Releasing BLE manager of ${org.avmedia.gshockapi.log.LogAddress.short(address)}")
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection closed for ${org.avmedia.gshockapi.log.LogAddress.short(address)} ($why)")
         links.close(key(address))
         other.manager.release()
     }
@@ -221,7 +221,7 @@ object Connection {
                 other.link.button.resetConnectionKind()
                 other.manager.connect(device) { name, address ->
                     named(other.link, name.trimEnd('\u0000'), address)
-                    Timber.i("onConnected() end: $address")
+                    Timber.i("onConnected() end: ${org.avmedia.gshockapi.log.LogAddress.short(address)}")
                 }
             } else {
                 ButtonPressedIO.resetConnectionKind()
@@ -251,7 +251,7 @@ object Connection {
         }
         val of = bleManager?.deviceAddress()
         if (of != null && !of.equals(address, ignoreCase = true)) {
-            Timber.i("Not disconnecting $address: the connection is $of")
+            Timber.i("Not disconnecting ${org.avmedia.gshockapi.log.LogAddress.short(address)}: the connection is $of")
             return
         }
         releaseBleManager()

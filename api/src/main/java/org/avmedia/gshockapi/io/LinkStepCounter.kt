@@ -39,7 +39,7 @@ class LinkStepCounter internal constructor(private val link: WatchLink) {
         try {
             link.command(GetSetMode.DATA_REQUEST, START_TRANSACTION_CMD)
             val data = withTimeoutOrNull(10_000L.milliseconds) { r.result.await() }
-            if (data == null) Timber.w("LinkStepCounter ${link.key}: timed out waiting for activity record (accumulated ${r.accumulator.size}/${r.expectedLength}B)")
+            if (data == null) Timber.w("LinkStepCounter ${org.avmedia.gshockapi.log.LogAddress.short(link.key)}: timed out waiting for activity record (accumulated ${r.accumulator.size}/${r.expectedLength}B)")
             return data ?: StepCounterData.unavailable()
         } finally {
             synchronized(this) { if (read === r) read = null }

@@ -440,14 +440,14 @@ private class GShockManagerImpl(
     // Connection events
     inner class ConnectionEventHandler : ConnectionObserver {
         override fun onDeviceConnecting(device: BluetoothDevice) {
-            Timber.i("$device onDeviceConnecting")
+            Timber.i("${org.avmedia.gshockapi.log.LogAddress.short(device.address)} onDeviceConnecting")
             ends.connecting()
             connectionState = ConnectionState.CONNECTING
         }
 
         @SuppressLint("MissingPermission")
         override fun onDeviceConnected(device: BluetoothDevice) {
-            Timber.i("$device onDeviceConnected — waiting for service discovery")
+            Timber.i("${org.avmedia.gshockapi.log.LogAddress.short(device.address)} onDeviceConnected — waiting for service discovery")
             ProgressEvents.onNext("ConnectionStarted", null, device.address)
             connectionState = ConnectionState.CONNECTING
             link().connection.setup.reset()
@@ -457,11 +457,11 @@ private class GShockManagerImpl(
             device: BluetoothDevice,
             reason: Int,
         ) {
-            Timber.w("$device onDeviceFailedToConnect, reason=$reason")
+            Timber.w("${org.avmedia.gshockapi.log.LogAddress.short(device.address)} onDeviceFailedToConnect, reason=$reason")
             connectionState = ConnectionState.DISCONNECTED
             // An attempt the app let go already: its waiter has ended, and a new attempt may be waiting now.
             if (!ends.failedEndsAttempt()) {
-                Timber.i("$device: failure of an attempt this app let go, not reported")
+                Timber.i("${org.avmedia.gshockapi.log.LogAddress.short(device.address)}: failure of an attempt this app let go, not reported")
                 return
             }
             ProgressEvents.onNext("ConnectionFailed", null, device.address)
@@ -470,7 +470,7 @@ private class GShockManagerImpl(
 
         @SuppressLint("MissingPermission")
         override fun onDeviceReady(device: BluetoothDevice) {
-            Timber.i("$device DeviceReady")
+            Timber.i("${org.avmedia.gshockapi.log.LogAddress.short(device.address)} DeviceReady")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 device.bondState != BluetoothDevice.BOND_BONDED
@@ -496,7 +496,7 @@ private class GShockManagerImpl(
         }
 
         override fun onDeviceDisconnecting(device: BluetoothDevice) {
-            Timber.i("$device onDeviceDisconnecting")
+            Timber.i("${org.avmedia.gshockapi.log.LogAddress.short(device.address)} onDeviceDisconnecting")
             connectionState = ConnectionState.DISCONNECTING
         }
 
@@ -506,7 +506,7 @@ private class GShockManagerImpl(
         ) {
             val end = ends.disconnected()
             if (end.reportsDrop) ProgressEvents.onNext("Disconnect", device, device.address)
-            else org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection to ${device.address} ended before it was up, after this app let it go: not a link drop")
+            else org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection to ${org.avmedia.gshockapi.log.LogAddress.short(device.address)} ended before it was up, after this app let it go: not a link drop")
             if (end.endsAttempt) ProgressEvents.onNext(ConnectionEnds.ATTEMPT_ENDED, device, device.address)
             // Jobs asked from now on wait for the link and its setup (up to their deadline); the connection setup starts over.
             // A LifeLog read in progress ends with it (it must not run its setup on the next one).
