@@ -25,6 +25,7 @@ class LogAddressTest {
         val connection = File(dir, "ble/Connection.kt").readText()
         assertTrue("Connection opened for \${org.avmedia.gshockapi.log.LogAddress.short(address)}" in connection)
         assertFalse("Connection opened for \$address" in connection)
+        assertFalse("the other link's address too", "the connection is \$of" in connection)
         val manager = File(dir, "ble/IGShockManager.kt").readText()
         assertFalse(Regex("""Timber\.[iw]\("\${'$'}device[ :]""").containsMatchIn(manager))
         assertFalse("Connection to \${device.address}" in manager)

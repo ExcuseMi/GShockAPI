@@ -251,7 +251,7 @@ object Connection {
         }
         val of = bleManager?.deviceAddress()
         if (of != null && !of.equals(address, ignoreCase = true)) {
-            Timber.i("Not disconnecting ${org.avmedia.gshockapi.log.LogAddress.short(address)}: the connection is $of")
+            Timber.i("Not disconnecting ${org.avmedia.gshockapi.log.LogAddress.short(address)}: the connection is ${org.avmedia.gshockapi.log.LogAddress.short(of)}")
             return
         }
         releaseBleManager()
