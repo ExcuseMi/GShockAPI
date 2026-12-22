@@ -203,6 +203,8 @@ class WatchLink internal constructor(
     init {
         connection.setup.busy = { transfers.busy }
         connection.setup.afterSetup = { transfers.workouts.onSetupDone(it) }
+        // The watch's setup is over (47 01, or the step watchdog ended it): the setup's hold of the short interval ends.
+        connection.setup.onSetupOver = { endSetupHold() }
         // A new setup asks for the button info again: an answer of the last connection is not this one's.
         connection.setup.onReset = { button.forgetAnswer() }
         // Whether the end of the setup writes the time: the app's choice for this watch and kind.
@@ -362,7 +364,63 @@ class WatchLink internal constructor(
      * The GATT is up and its services are known. The setup runs as one job before every other: each subscription after
      * the previous one's descriptor write result, then [protocolSetup]. Nothing else writes until it ended.
      */
-    fun onGattReady(): Deferred<JobOutcome<Unit>> = jobs.linkUp {
+    fun onGattReady(): Deferred<JobOutcome<Unit>> {
+        // The last link's holders no longer count: only this link's own work and setup hold this link short.
+        fast.newLink()
+        holdForWatchSetup()
+        return setupJob()
+    }
+
+    /**
+     * How long the connection setup holds the short interval at most when no `47 01` comes ([SETUP_HOLD_MS]); a test
+     * seam, read when the GATT is ready.
+     */
+    @Volatile internal var setupHoldMs: Long = SETUP_HOLD_MS
+
+    private val setupHoldLock = Any()
+
+    /** The link number of the setup's hold while it is held ([holdForWatchSetup]), and its deadline. */
+    private var setupHold: Long? = null
+    private var setupHoldDeadline: kotlinx.coroutines.Job? = null
+
+    /**
+     * The connection setup holds the short interval from the GATT until the watch's own setup is done (`47 01`), the
+     * setup's step watchdog ended it, the link ended or [setupHoldMs] passed. Field 0.1.487: the hold covered only the
+     * subscriptions; the rest of the setup stayed short only while other work happened to hold the link, so on a
+     * relink with nothing else to do the stretch ended and the idle shape was asked while the watch still set up.
+     */
+    private fun holdForWatchSetup() {
+        endSetupHold()
+        val ms = setupHoldMs
+        val of = fast.acquire(LinkSpeedHold.CONNECTION_SETUP)
+        val deadline = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            kotlinx.coroutines.delay(ms)
+            if (endSetupHold(of)) {
+                ConnectionKeepAlive.log(String.format(java.util.Locale.US, "Link: the connection setup's hold ends: no 47 01 in %.1f s", ms / 1000.0))
+            }
+        }
+        synchronized(setupHoldLock) {
+            setupHold = of
+            setupHoldDeadline = deadline
+        }
+        deadline.start()
+    }
+
+    /** Ends the connection setup's hold (only the one of link [of] when given); true when it was held. */
+    private fun endSetupHold(of: Long? = null): Boolean {
+        val held: Long
+        synchronized(setupHoldLock) {
+            held = setupHold ?: return false
+            if (of != null && of != held) return false
+            setupHold = null
+            setupHoldDeadline?.takeIf { of == null }?.cancel()
+            setupHoldDeadline = null
+        }
+        fast.release(held)
+        return true
+    }
+
+    private fun setupJob(): Deferred<JobOutcome<Unit>> = jobs.linkUp {
         // A new link: no answer of the last one is given again.
         rawSettings.forgetAnswers()
         fast.hold(LinkSpeedHold.CONNECTION_SETUP) {
@@ -400,6 +458,7 @@ class WatchLink internal constructor(
     /** The link dropped (the watch may come back by itself): its jobs wait or end, the next `0x10` answer starts a new setup. */
     fun onGattLost() {
         drops++
+        endSetupHold()
         rawSettings.forgetAnswers()
         notifications.linkEnded()
         jobs.linkDown("The link to the watch was closed.")
@@ -417,6 +476,7 @@ class WatchLink internal constructor(
 
     internal fun close() {
         tracked = false
+        endSetupHold()
         jobs.close("The link to the watch was closed.")
         // Its frame loop ends too (it held this link on the registry's scope for as long as the process lived).
         frames.close("The link to the watch was closed.")
@@ -425,6 +485,12 @@ class WatchLink internal constructor(
 
 /** How long the subscriptions of a link may take, inside the setup job's [WatchJobQueue.SETUP_DEADLINE_MS]. */
 private const val SUBSCRIBE_BUDGET_MS = 25_000L
+
+/**
+ * The longest the connection setup holds the short interval without `47 01`: the setup's step watchdog
+ * ([org.avmedia.gshockapi.casio.ConnectionSetup.STEP_TIMEOUT_MS]), which ends a setup that stopped moving.
+ */
+private const val SETUP_HOLD_MS = org.avmedia.gshockapi.casio.ConnectionSetup.STEP_TIMEOUT_MS
 
 /** A subscription that failed faster than this was refused (not stuck): it is tried once more. */
 private const val SUBSCRIBE_FAST_FAIL_MS = 2_000L

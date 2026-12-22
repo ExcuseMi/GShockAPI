@@ -14,6 +14,8 @@ class FailedReadBurstTest {
     @Test fun aReadTheLinkEndedUnderIsCountedAsFailed() = runBlocking {
         val gatt = FakeGatt()
         val link = readyLink(testLinks(), "AB:00:00:00:00:57", gatt)
+        // The watch's own setup is done: the connection setup's hold ends with it.
+        link.connection.keepAlive.onSetup("47 01")
         waitUntil("the setup's stretch ended", ms = 5_000) { !link.fast.held }
         gatt.down = true
         val reply = link.rawSettings.read(org.avmedia.gshockapi.io.LinkRawSettings.requestFor(0x20), 2_000, fresh = true)

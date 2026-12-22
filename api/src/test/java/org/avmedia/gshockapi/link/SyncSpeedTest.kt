@@ -88,6 +88,8 @@ class SyncSpeedTest {
         val link = testLinks().open("AB:00:00:00:00:0" + (if (followsAsks) 1 else 2), gatt)
         gatt.link = link
         check(link.onGattReady().await().ok)
+        // The watch's own setup is done: the connection setup's hold ends with it.
+        link.connection.keepAlive.onSetup("47 01")
         // The setup's own stretch ends first: the sync starts on the watch's long interval, as from idle.
         waitUntil("the setup's stretch ended", ms = 5_000) { !link.fast.held }
         gatt.asks.clear()

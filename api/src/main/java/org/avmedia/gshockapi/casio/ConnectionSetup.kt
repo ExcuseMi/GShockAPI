@@ -276,7 +276,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** `47 01` came (called by this link's [ConnectionKeepAlive.onSetup]). */
     fun onWatchSetupDone() {
         watchSetupDone = true
+        runCatching { onSetupOver() }
     }
+
+    /**
+     * Run when the setup of this link is over for the watch: `47 01` came, or the step watchdog ended it. The link's
+     * hold of the short interval for the setup ends here ([org.avmedia.gshockapi.link.WatchLink.onGattReady]).
+     */
+    @Volatile var onSetupOver: () -> Unit = {}
 
     fun reset() = synchronized(lock) {
         firstTimer?.cancel()
@@ -403,6 +410,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
                         // Not DONE: a half-set-up link gets no workout offer ([afterSetup]).
                         step = Step.ENDED
                         ConnectionKeepAlive.log("connection setup ended at $at: no answer in ${stepTimeoutMs / 1000} s; the rest of the setup is left out on this link")
+                        runCatching { onSetupOver() }
                         // The time still goes, as at the end of a setup, when the app allows it now (its night rule).
                         if (runCatching { timeAtSetup(lastKind) }.getOrDefault(true)) {
                             timeStep()

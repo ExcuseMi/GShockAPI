@@ -36,7 +36,8 @@ class SetupStretchTest {
         val gatt = Gatt()
         val bursts = CopyOnWriteArrayList<LinkSpeedHold.Burst>()
         val sink = org.avmedia.gshockapi.log.SyncReport.burstSink
-        org.avmedia.gshockapi.log.SyncReport.burstSink = { bursts += it }
+        // Only this test's own hold (no watch name): a link of another test may end its stretch meanwhile.
+        org.avmedia.gshockapi.log.SyncReport.burstSink = { if (it.watch.isEmpty()) bursts += it }
         try {
             val hold = LinkSpeedHold({ gatt }, scope, graceMs = 200, log = {})
             hold.acquire(LinkSpeedHold.CONNECTION_SETUP)
@@ -67,7 +68,8 @@ class SetupStretchTest {
     @Test fun aReadDuringTheSetupStillCountsInIt() = runBlocking {
         val bursts = CopyOnWriteArrayList<LinkSpeedHold.Burst>()
         val sink = org.avmedia.gshockapi.log.SyncReport.burstSink
-        org.avmedia.gshockapi.log.SyncReport.burstSink = { bursts += it }
+        // Only this test's own hold (no watch name): a link of another test may end its stretch meanwhile.
+        org.avmedia.gshockapi.log.SyncReport.burstSink = { if (it.watch.isEmpty()) bursts += it }
         try {
             val hold = LinkSpeedHold({ Gatt() }, scope, graceMs = 100, log = {})
             hold.acquire(LinkSpeedHold.CONNECTION_SETUP)

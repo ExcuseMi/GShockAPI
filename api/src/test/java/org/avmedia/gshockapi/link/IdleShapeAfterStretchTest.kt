@@ -38,6 +38,8 @@ class IdleShapeAfterStretchTest {
         val gatt = IntervalGatt()
         val link = testLinks().open(key, gatt)
         check(link.onGattReady().await().ok)
+        // The watch's own setup is done: the connection setup's hold ends with it.
+        link.connection.keepAlive.onSetup("47 01")
         link.watchInfo.setNameAndModel(name)
         gatts[link] = gatt
         return link to gatt.fake
