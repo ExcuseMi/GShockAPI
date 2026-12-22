@@ -156,4 +156,23 @@ class IdleShapeAfterStretchTest {
         delay(200)
         assertEquals(gatt.ops.toString(), 0, idleFrames(gatt))
     }
+
+    @Test fun aStretchWhoseLinkEndedInItsGraceAsksNothingAndTheNextLinksReportAnswersNothing() = runBlocking {
+        TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
+        val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:08")
+        stretchEnds(link)
+        val before = gatt.ops.count { it == frame }
+        TestLog.clear()
+        // The link drops right after the read, inside the stretch's grace.
+        link.fast.hold("settings read") { }
+        link.onGattLost()
+        link.idle.ended()
+        stretchEnds(link)
+        assertEquals(gatt.ops.toString(), before, gatt.ops.count { it == frame })
+        val lines = TestLog.recentEvents()
+        assertTrue(lines.toString(), lines.none { it.contains("idle shape asked") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("Link: idle shape not asked after the settings read: the link ended") })
+        // The next link's first report is no answer to an ask of the last link.
+        assertEquals(null, link.idle.reported(System.currentTimeMillis(), 390.0, 4, 500))
+    }
 }

@@ -142,11 +142,16 @@ class WatchLink internal constructor(
      * at a transfer end gave 300 ms latency 0 in 0.5 s; asks on its idle 390 ms were ignored). With a set shape
      * ([TransferEndLink.setShape]) its frame goes out once, on convoy (the H5600 family only); nothing with the default.
      * Left out: a stretch whose LifeLog read did not end with END, a transfer that runs, and a shape asked already
-     * after the stretch's last work.
+     * after the stretch's last work. Nor when the link that held the stretch is gone (down, or another link is up since
+     * its start): field 0.1.490 asked 2 s after the drop and took the next link's first report as its answer.
      */
     private fun idleAfterStretch(burst: LinkSpeedHold.Burst, works: Set<String>) {
         if (!watchInfo.info.hasStepCounter) return
         if (org.avmedia.gshockapi.io.TransferEndLink.isDefault()) return
+        if (state.value == LinkState.DISCONNECTED || linkDownMs >= burst.startedMs || linkUpMs > burst.startedMs) {
+            ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: the link ended")
+            return
+        }
         if (idle.askedSince(burst.startedMs + burst.durationMs)) return
         if (LinkSpeedHold.LIFELOG_READ in works && !transfers.lifeLog.lastReadDone) {
             ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: its LifeLog read did not end with END")
@@ -161,6 +166,10 @@ class WatchLink internal constructor(
         // Not carried into the next link: a drop before it went out cancels it.
         command(GetSetMode.CONVOY, shape.frame(), OnDisconnect.CANCEL)
     }
+
+    /** When this link's GATT was last ready, and when it was last lost: a stretch started before either is an earlier link's. */
+    @Volatile private var linkUpMs = 0L
+    @Volatile private var linkDownMs = -1L
 
     /** " (link 15 ms, latency 1)" for the ask's log line, "" while not reported. */
     private fun linkNow(): String {
@@ -365,6 +374,7 @@ class WatchLink internal constructor(
      * the previous one's descriptor write result, then [protocolSetup]. Nothing else writes until it ended.
      */
     fun onGattReady(): Deferred<JobOutcome<Unit>> {
+        linkUpMs = System.currentTimeMillis()
         // A stretch of the last link ends here; work still running from it is carried into this link's stretch.
         fast.newLink()
         holdForWatchSetup()
@@ -467,6 +477,7 @@ class WatchLink internal constructor(
 
     /** The link dropped (the watch may come back by itself): its jobs wait or end, the next `0x10` answer starts a new setup. */
     fun onGattLost() {
+        linkDownMs = System.currentTimeMillis()
         drops++
         endSetupHold()
         rawSettings.forgetAnswers()
