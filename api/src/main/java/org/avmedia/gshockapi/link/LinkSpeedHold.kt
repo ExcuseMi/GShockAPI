@@ -50,9 +50,6 @@ class LinkSpeedHold internal constructor(
     }
 
     private var holders = 0
-
-    /** Counts the links ([newLink]): a holder of an earlier link no longer counts on this one ([release]). */
-    private var generation = 0L
     private var releaser: Job? = null
     private var high = false
     private var askedAt = 0L
@@ -88,17 +85,15 @@ class LinkSpeedHold internal constructor(
 
     /** Runs [block] holding the short interval; [what] names the work in the log. */
     suspend fun <T> hold(what: String, block: suspend () -> T): T {
-        val of = acquire(what)
+        acquire(what)
         try {
             return block()
         } finally {
-            release(of)
+            release()
         }
     }
 
-    /** Holds the short interval for [what]; returns the link's number, for its [release]. */
-    fun acquire(what: String): Long {
-        val of: Long
+    fun acquire(what: String) {
         val ask: Boolean
         var setupPart: Burst? = null
         synchronized(this) {
@@ -132,7 +127,6 @@ class LinkSpeedHold internal constructor(
                 ask = now != null && now > TransferLinkSpeed.SHORT_MS && clock() - askedAt >= REASK_MS
             }
             if (ask) askedAt = clock()
-            of = generation
         }
         setupPart?.let { report(it) }
         if (ask) {
@@ -140,16 +134,10 @@ class LinkSpeedHold internal constructor(
             val ok = gatt().requestConnectionSpeed(fast = true)
             log((if (ok) "Link: short interval asked for the $what" else "Link: the short interval could not be asked for the $what") + " (now ${text(now)})")
         }
-        return of
     }
 
-    /**
-     * Lets go of a hold taken by [acquire] on the link numbered [of] (null: this link). A hold of an earlier link is
-     * ignored: it was let go when the new link came ([newLink]), so it cannot end this link's stretch.
-     */
-    fun release(of: Long? = null) {
+    fun release() {
         synchronized(this) {
-            if (of != null && of != generation) return
             if (holders == 0) return
             holders--
             lastReleaseMs = clock()
@@ -174,20 +162,20 @@ class LinkSpeedHold internal constructor(
     fun onWrite() = synchronized(this) { if (high) writes++ }
 
     /**
-     * A new link (its GATT is ready): the holders of the last one no longer count, and a stretch still held by them
-     * ends here, logged but with no idle shape ask (field 0.1.487: reads that waited across a drop held the last link's
-     * stretch, the new link's setup joined it and their end ended it, "connection setup: 0 reads in 73.0 s").
+     * A new link (its GATT is ready): a stretch of the last link ends here, logged but with no idle shape ask, and the
+     * next [acquire] starts this link's own stretch. Work of the last link that still runs (a read or a time sync that
+     * waited across the drop and goes on on this link) keeps its hold: it is carried into the new stretch and its
+     * release counts there. Field 0.1.487: such reads held the last link's stretch, the new link's setup joined it and
+     * the line said "connection setup: 0 reads in 73.0 s".
      */
     fun newLink() {
         var ended: Burst? = null
         synchronized(this) {
-            generation++
-            holders = 0
             releaser?.cancel()
             releaser = null
             if (high) {
                 high = false
-                val end = if (lastReleaseMs >= startedMs) lastReleaseMs else clock()
+                val end = if (holders == 0 && lastReleaseMs >= startedMs) lastReleaseMs else clock()
                 val burst = Burst(watch(), what, startedMs, (end - startedMs).coerceAtLeast(0L), reads, saved, writes, gatt().connectionIntervalMs(), failed)
                 last = burst
                 ended = logWhat?.let { w ->

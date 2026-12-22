@@ -203,8 +203,8 @@ class WatchLink internal constructor(
     init {
         connection.setup.busy = { transfers.busy }
         connection.setup.afterSetup = { transfers.workouts.onSetupDone(it) }
-        // The watch's setup is over (47 01, or the step watchdog ended it): the setup's hold of the short interval ends.
-        connection.setup.onSetupOver = { endSetupHold() }
+        // The setup is over on this link (47 01, done on a kind without it, or ended by the step watchdog): its hold ends.
+        connection.setup.onSetupOver = { setupLink -> endSetupHold(setupLink = setupLink) }
         // A new setup asks for the button info again: an answer of the last connection is not this one's.
         connection.setup.onReset = { button.forgetAnswer() }
         // Whether the end of the setup writes the time: the app's choice for this watch and kind.
@@ -365,58 +365,68 @@ class WatchLink internal constructor(
      * the previous one's descriptor write result, then [protocolSetup]. Nothing else writes until it ended.
      */
     fun onGattReady(): Deferred<JobOutcome<Unit>> {
-        // The last link's holders no longer count: only this link's own work and setup hold this link short.
+        // A stretch of the last link ends here; work still running from it is carried into this link's stretch.
         fast.newLink()
         holdForWatchSetup()
         return setupJob()
     }
 
     /**
-     * How long the connection setup holds the short interval at most when no `47 01` comes ([SETUP_HOLD_MS]); a test
-     * seam, read when the GATT is ready.
+     * How long the connection setup holds the short interval at most when its end does not come ([SETUP_HOLD_MS]); a
+     * test seam, read when the GATT is ready.
      */
     @Volatile internal var setupHoldMs: Long = SETUP_HOLD_MS
 
     private val setupHoldLock = Any()
 
-    /** The link number of the setup's hold while it is held ([holdForWatchSetup]), and its deadline. */
+    /** While the setup's hold runs ([holdForWatchSetup]): its own number, the setup's link number at its start, its deadline. */
     private var setupHold: Long? = null
+    private var setupHoldLink = 0
+    private var setupHolds = 0L
     private var setupHoldDeadline: kotlinx.coroutines.Job? = null
 
     /**
-     * The connection setup holds the short interval from the GATT until the watch's own setup is done (`47 01`), the
-     * setup's step watchdog ended it, the link ended or [setupHoldMs] passed. Field 0.1.487: the hold covered only the
-     * subscriptions; the rest of the setup stayed short only while other work happened to hold the link, so on a
-     * relink with nothing else to do the stretch ended and the idle shape was asked while the watch still set up.
+     * The connection setup holds the short interval from the GATT until the setup is over on this link: `47 01` (a link
+     * the watch made, kind 13 or 14), the setup done on a kind that gets no `47 01` (a link the phone made), the step
+     * watchdog's end, the link's end, or [setupHoldMs] as a backstop. Field 0.1.487: the hold covered only the
+     * subscriptions; the rest of the setup stayed short only while other work happened to hold the link, so on a relink
+     * with nothing else to do the stretch ended and the idle shape was asked while the watch still set up.
      */
     private fun holdForWatchSetup() {
         endSetupHold()
         val ms = setupHoldMs
-        val of = fast.acquire(LinkSpeedHold.CONNECTION_SETUP)
-        val deadline = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            kotlinx.coroutines.delay(ms)
-            if (endSetupHold(of)) {
-                ConnectionKeepAlive.log(String.format(java.util.Locale.US, "Link: the connection setup's hold ends: no 47 01 in %.1f s", ms / 1000.0))
-            }
-        }
+        val deadline: kotlinx.coroutines.Job
+        // Taken and noted under one lock: a drop or close in between finds it and lets it go.
         synchronized(setupHoldLock) {
-            setupHold = of
+            val n = ++setupHolds
+            fast.acquire(LinkSpeedHold.CONNECTION_SETUP)
+            setupHold = n
+            setupHoldLink = connection.setup.linkNumber
+            deadline = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                kotlinx.coroutines.delay(ms)
+                if (endSetupHold(hold = n)) {
+                    ConnectionKeepAlive.log(String.format(java.util.Locale.US, "Link: the connection setup's hold ends: its end did not come in %.1f s", ms / 1000.0))
+                }
+            }
             setupHoldDeadline = deadline
         }
         deadline.start()
     }
 
-    /** Ends the connection setup's hold (only the one of link [of] when given); true when it was held. */
-    private fun endSetupHold(of: Long? = null): Boolean {
-        val held: Long
+    /**
+     * Ends the connection setup's hold; true when it was held. [setupLink]: only when it is the hold of that setup link
+     * (a late end of an earlier link's setup leaves this one alone); [hold]: only that hold (its own deadline).
+     */
+    private fun endSetupHold(setupLink: Int? = null, hold: Long? = null): Boolean {
         synchronized(setupHoldLock) {
-            held = setupHold ?: return false
-            if (of != null && of != held) return false
+            val held = setupHold ?: return false
+            if (setupLink != null && setupLink != setupHoldLink) return false
+            if (hold != null && hold != held) return false
             setupHold = null
-            setupHoldDeadline?.takeIf { of == null }?.cancel()
+            if (hold == null) setupHoldDeadline?.cancel()
             setupHoldDeadline = null
         }
-        fast.release(held)
+        fast.release()
         return true
     }
 
@@ -487,8 +497,8 @@ class WatchLink internal constructor(
 private const val SUBSCRIBE_BUDGET_MS = 25_000L
 
 /**
- * The longest the connection setup holds the short interval without `47 01`: the setup's step watchdog
- * ([org.avmedia.gshockapi.casio.ConnectionSetup.STEP_TIMEOUT_MS]), which ends a setup that stopped moving.
+ * The backstop of the connection setup's hold when the setup's end does not come: as long as the setup's step watchdog
+ * ([org.avmedia.gshockapi.casio.ConnectionSetup.STEP_TIMEOUT_MS]) waits for one step.
  */
 private const val SETUP_HOLD_MS = org.avmedia.gshockapi.casio.ConnectionSetup.STEP_TIMEOUT_MS
 

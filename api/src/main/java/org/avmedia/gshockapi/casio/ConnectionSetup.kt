@@ -276,14 +276,16 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** `47 01` came (called by this link's [ConnectionKeepAlive.onSetup]). */
     fun onWatchSetupDone() {
         watchSetupDone = true
-        runCatching { onSetupOver() }
+        val link = linkNumber
+        runCatching { onSetupOver(link) }
     }
 
     /**
-     * Run when the setup of this link is over for the watch: `47 01` came, or the step watchdog ended it. The link's
-     * hold of the short interval for the setup ends here ([org.avmedia.gshockapi.link.WatchLink.onGattReady]).
+     * Run with the link number ([linkNumber]) when the setup of that link is over: `47 01` came, the setup is done on a
+     * kind the watch sends no `47 01` on (a link the phone made: kinds 0, 1, 9 and 10), or the step watchdog ended it.
+     * The link's hold of the short interval for the setup ends here ([org.avmedia.gshockapi.link.WatchLink.onGattReady]).
      */
-    @Volatile var onSetupOver: () -> Unit = {}
+    @Volatile var onSetupOver: (link: Int) -> Unit = {}
 
     fun reset() = synchronized(lock) {
         firstTimer?.cancel()
@@ -410,7 +412,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
                         // Not DONE: a half-set-up link gets no workout offer ([afterSetup]).
                         step = Step.ENDED
                         ConnectionKeepAlive.log("connection setup ended at $at: no answer in ${stepTimeoutMs / 1000} s; the rest of the setup is left out on this link")
-                        runCatching { onSetupOver() }
+                        runCatching { onSetupOver(link) }
                         // The time still goes, as at the end of a setup, when the app allows it now (its night rule).
                         if (runCatching { timeAtSetup(lastKind) }.getOrDefault(true)) {
                             timeStep()
@@ -473,6 +475,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             return
         }
         step = Step.DONE
+        // A link the phone made gets no 47 01: its setup is over here (the time write holds the link on its own).
+        val link = linkNumber
+        runCatching { onSetupOver(link) }
         if (reconnectKind) {
             keepAlive.writer.request(CODE_DEVICE_INFO)
             ConnectionKeepAlive.log("0x26 requested")
