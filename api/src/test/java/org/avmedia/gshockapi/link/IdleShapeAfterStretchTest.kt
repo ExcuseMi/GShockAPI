@@ -52,6 +52,18 @@ class IdleShapeAfterStretchTest {
 
     private fun idleFrames(gatt: FakeGatt) = gatt.ops.count { it.startsWith("w 04 01") }
 
+    /**
+     * The stretch's end (its report, then its ask and the frame) comes just after its held flag is cleared: a frame
+     * expected is waited for itself, then counted exactly.
+     */
+    private suspend fun setFrames(gatt: FakeGatt, n: Int, what: String) {
+        waitUntil("$what: $n set frames", ms = 5_000) { gatt.ops.count { it == frame } >= n }
+        assertEquals("$what: ${gatt.ops}", n, gatt.ops.count { it == frame })
+    }
+
+    /** A log line the stretch's end writes, waited for. */
+    private suspend fun logged(line: String) = waitUntil(line, ms = 5_000) { TestLog.recentEvents().any { it.endsWith(line) } }
+
     @Test fun theDefaultSendsNothingAtTheEndOfAStretch() = runBlocking {
         TestLog.clear()
         val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:01")
@@ -67,10 +79,10 @@ class IdleShapeAfterStretchTest {
         TestLog.clear()
         val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:02")
         stretchEnds(link)
-        assertEquals("after the connection setup: ${gatt.ops}", 1, gatt.ops.count { it == frame })
+        setFrames(gatt, 1, "after the connection setup")
         link.fast.hold("settings read") { }
         stretchEnds(link)
-        assertEquals("after the settings read: ${gatt.ops}", 2, gatt.ops.count { it == frame })
+        setFrames(gatt, 2, "after the settings read")
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.any { it.endsWith("Link: idle shape asked after the connection setup: 300 ms, latency 0, timeout 15 s (set)") })
         assertTrue(lines.toString(), lines.any { it.endsWith("Link: idle shape asked after the settings read: 300 ms, latency 0, timeout 15 s (set)") })
@@ -81,22 +93,24 @@ class IdleShapeAfterStretchTest {
         TestLog.clear()
         val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:03")
         stretchEnds(link)
+        setFrames(gatt, 1, "after the connection setup")
         val before = idleFrames(gatt)
         link.transfers.lifeLog.lastReadDone = false
         link.fast.hold("settings read") { link.fast.hold(LinkSpeedHold.LIFELOG_READ) { } }
         stretchEnds(link)
+        logged("Link: idle shape not asked after the settings read: its LifeLog read did not end with END")
         assertEquals(gatt.ops.toString(), before, idleFrames(gatt))
-        assertTrue(TestLog.recentEvents().any { it.endsWith("Link: idle shape not asked after the settings read: its LifeLog read did not end with END") })
         link.transfers.lifeLog.lastReadDone = true
         link.fast.hold(LinkSpeedHold.LIFELOG_READ) { }
         stretchEnds(link)
-        assertEquals(gatt.ops.toString(), before + 1, gatt.ops.count { it == frame })
+        setFrames(gatt, before + 1, "after the LifeLog read")
     }
 
     @Test fun anAskMadeBeforeTheStretchsLastWorkDoesNotStopTheAskAtItsEnd() = runBlocking {
         TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
         val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:07")
         stretchEnds(link)
+        setFrames(gatt, 1, "after the connection setup")
         val before = gatt.ops.count { it == frame }
         // A workout transfer's end asked inside the stretch, more work after it: the stretch's end asks again.
         link.fast.hold("settings read") {
@@ -104,7 +118,7 @@ class IdleShapeAfterStretchTest {
             delay(20)
         }
         stretchEnds(link)
-        assertEquals(gatt.ops.toString(), before + 1, gatt.ops.count { it == frame })
+        setFrames(gatt, before + 1, "after the settings read")
     }
 
     @Test fun aWatchWithoutTheLifeLogGetsNoFrame() = runBlocking {
@@ -125,8 +139,8 @@ class IdleShapeAfterStretchTest {
         stretchEnds(link)
         link.fast.hold("settings read") { }
         stretchEnds(link)
-        assertEquals("asked while short: ${gatt.ops}", 2, gatt.ops.count { it == frame })
-        assertTrue(TestLog.recentEvents().any { it.endsWith("Link: idle shape asked after the settings read (link 15 ms, latency 1): 300 ms, latency 0, timeout 15 s (set)") })
+        setFrames(gatt, 2, "asked while short")
+        assertTrue(TestLog.recentEvents().toString(), TestLog.recentEvents().any { it.endsWith("Link: idle shape asked after the settings read (link 15 ms, latency 1): 300 ms, latency 0, timeout 15 s (set)") })
 
         // The fallback: the watch's own idle interval asks once on this link.
         link.idleReaskMs = 0
@@ -161,6 +175,7 @@ class IdleShapeAfterStretchTest {
         TransferEndLink.shape = { LinkIdleShape.ofMs(300.0, 300.0, 0, 15_000.0) }
         val (link, gatt) = link("CASIO GBX-H5600", "AC:00:00:00:00:08")
         stretchEnds(link)
+        setFrames(gatt, 1, "after the connection setup")
         val before = gatt.ops.count { it == frame }
         TestLog.clear()
         // The link drops right after the read, inside the stretch's grace.
@@ -168,10 +183,10 @@ class IdleShapeAfterStretchTest {
         link.onGattLost()
         link.idle.ended()
         stretchEnds(link)
+        logged("Link: idle shape not asked after the settings read: the link ended")
         assertEquals(gatt.ops.toString(), before, gatt.ops.count { it == frame })
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.none { it.contains("idle shape asked") })
-        assertTrue(lines.toString(), lines.any { it.endsWith("Link: idle shape not asked after the settings read: the link ended") })
         // The next link's first report is no answer to an ask of the last link.
         assertEquals(null, link.idle.reported(System.currentTimeMillis(), 390.0, 4, 500))
     }

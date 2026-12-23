@@ -126,9 +126,11 @@ class SetupHoldUntilWatchDoneTest {
             assertTrue("the carried read still runs", link.fast.sameStretch(own))
             readB.complete(Unit)
             b.join()
-            waitUntil("the stretch ended after the carried read", ms = 5_000) { !link.fast.held }
+            // The stretch's report comes just after its held flag is cleared: waited for itself, not for "not held".
+            waitUntil("the stretch after the carried read reported", ms = 5_000) { bursts.size >= 2 }
+            assertTrue(!link.fast.held)
             assertEquals(own, link.fast.stretch)
-            assertEquals(2, bursts.size)
+            assertEquals(bursts.toString(), 2, bursts.size)
         } finally { org.avmedia.gshockapi.log.SyncReport.burstSink = sink }
     }
 
