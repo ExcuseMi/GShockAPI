@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -114,6 +115,22 @@ class LinkNotificationSender internal constructor(
     private val linkWriter = writer
     private val laterWriter: suspend (ByteArray) -> Boolean = { chunk -> write(link, chunk, org.avmedia.gshockapi.link.OnDisconnect.CANCEL) }
 
+    /**
+     * The first chunk of a text: it may wait for the next link, and is written only when the text is still [wanted] once
+     * its turn comes. A text cancelled meanwhile (a phone call that ended) went out late on that link; it ends here with
+     * a CancellationException, nothing written.
+     */
+    private val firstWriter: suspend (ByteArray, () -> Boolean) -> Boolean = { chunk, wanted ->
+        val gone = { CancellationException("its sender stopped waiting") }
+        when (val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt()) { if (wanted()) chunk else throw gone() }.await()) {
+            is JobOutcome.Done -> out.value.ok
+            is JobOutcome.Failed -> {
+                if (!wanted()) throw gone()
+                false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
+            }
+        }
+    }
+
     private suspend fun write(link: org.avmedia.gshockapi.link.WatchLink, chunk: ByteArray, rule: org.avmedia.gshockapi.link.OnDisconnect): Boolean =
         when (val out = link.command(GetSetMode.NOTIFY, chunk, rule).await()) {
             is JobOutcome.Done -> out.value.ok
@@ -145,15 +162,17 @@ class LinkNotificationSender internal constructor(
      * The text takes its place in the line before this returns (it runs in the caller up to its first wait), so texts
      * go out in the order they were handed over: each started on a thread of its own before, and two could swap.
      *
-     * Cancelling the result while the text still waits (its turn, the watch's allowance) drops it: it is never written,
-     * also not on a later link. Once its first chunk is on its way it goes out whole.
+     * Cancelling the result while the text still waits (its turn, the watch's allowance, the link) drops it: it is never
+     * written, also not on a later link. Once its first chunk is written it goes out whole on that link; when the link
+     * drops before its end, a cancelled text is not sent once more.
      */
     fun send(buffer: ByteArray): Deferred<NotificationSender.Outcome> =
         scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val wanted = { isActive }
             val outcome = try {
                 mutex.withLock {
                     if (!awaitAllowed()) NotificationSender.Outcome.HELD_TOO_LONG
-                    else withContext(NonCancellable) { sendOne(buffer) }
+                    else withContext(NonCancellable) { sendOne(buffer, wanted) }
                 }
             } catch (e: CancellationException) {
                 logDropped(buffer)
@@ -174,6 +193,7 @@ class LinkNotificationSender internal constructor(
     fun sendTogether(buffers: List<ByteArray>): Deferred<List<NotificationSender.Outcome>> =
         scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             val outcomes = mutableListOf<NotificationSender.Outcome>()
+            val wanted = { isActive }
             try {
                 mutex.withLock {
                     if (!awaitAllowed()) {
@@ -183,7 +203,7 @@ class LinkNotificationSender internal constructor(
                     }
                     withContext(NonCancellable) {
                         for ((i, buffer) in buffers.withIndex()) {
-                            val outcome = if (i == 0) sendOne(buffer) else writePieces(buffer, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
+                            val outcome = if (i == 0) sendOne(buffer, wanted) else writePieces(buffer, wanted, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
                             outcomes += outcome
                             logOutcome(buffer, outcome)
                             if (outcome != NotificationSender.Outcome.SENT) break
@@ -198,11 +218,11 @@ class LinkNotificationSender internal constructor(
         }
 
     /** One text that passed the gate: a link that drops between two chunks sends it once more, whole. */
-    private suspend fun sendOne(buffer: ByteArray): NotificationSender.Outcome {
-        var sent = writePieces(buffer)
+    private suspend fun sendOne(buffer: ByteArray, wanted: () -> Boolean): NotificationSender.Outcome {
+        var sent = writePieces(buffer, wanted)
         if (sent == null) {
             ConnectionKeepAlive.log("notification text: the link dropped between two chunks, the whole text is sent once more")
-            sent = if (!awaitAllowed()) NotificationSender.Outcome.HELD_TOO_LONG else writePieces(buffer)
+            sent = if (!awaitAllowed()) NotificationSender.Outcome.HELD_TOO_LONG else writePieces(buffer, wanted)
             if (sent == null) ConnectionKeepAlive.log("notification text: the link dropped again between two chunks")
         }
         return sent ?: NotificationSender.Outcome.WRITE_FAILED
@@ -242,14 +262,17 @@ class LinkNotificationSender internal constructor(
      * went out, so the rest was not sent (on the next link it would arrive without its start). [thisLinkOnly]: the first
      * chunk too ends with the link instead of waiting for the next one.
      */
-    private suspend fun writePieces(buffer: ByteArray, thisLinkOnly: Boolean = false): NotificationSender.Outcome? {
+    private suspend fun writePieces(buffer: ByteArray, wanted: () -> Boolean, thisLinkOnly: Boolean = false): NotificationSender.Outcome? {
         val pieces = chunks(buffer, gate.chunkSize())
         if (pieces.isEmpty()) return NotificationSender.Outcome.EMPTY
         var drops = 0
         for ((i, piece) in pieces.withIndex()) {
             if (i > 0 && linkDrops() != drops) return null
-            val write = if ((i > 0 || thisLinkOnly) && writer === linkWriter) laterWriter else writer
-            val ok = write(piece)
+            val ok = when {
+                writer !== linkWriter -> writer(piece)
+                i > 0 || thisLinkOnly -> laterWriter(piece)
+                else -> firstWriter(piece, wanted)
+            }
             // The first chunk may have waited for the link: the count is taken once it went out. A drop right after the
             // last chunk went out is no reason to send again: the watch has the whole text and would show it twice.
             val whole = ok && i == pieces.lastIndex

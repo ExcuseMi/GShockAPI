@@ -94,6 +94,60 @@ class NotificationLinkDropTest {
         assertTrue(lines.toString(), lines.any { it.contains("notification text sent (50 bytes)") })
     }
 
+    /** A phone call that ended while its text waited for the link buzzed late on the next one. */
+    @Test fun aTextCancelledWhileItWaitsForTheLinkIsNotWrittenOnTheNextOne(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "A", gatt)
+        val sender = link.notifications.sender
+        sender.holdPollMs = 5
+        link.onGattLost()
+        TestLog.clear()
+        val ended = sender.send(ByteArray(12))
+        val wanted = sender.send(ByteArray(14))
+        delay(50)
+        ended.cancel()
+        delay(20)
+        link.onGattReady().await()
+        assertEquals(NotificationSender.Outcome.SENT, withTimeout(10_000) { wanted.await() })
+        assertEquals("only the text still wanted", listOf(14), sizes(gatt))
+        assertTrue(TestLog.recentEvents().toString(), TestLog.recentEvents().any { it.contains("its sender stopped waiting before it went out") })
+    }
+
+    @Test fun aTextCancelledAfterADropBetweenItsChunksIsNotSentOnceMore(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "A", gatt)
+        val sender = link.notifications.sender
+        sender.spacingMs = 100
+        sender.holdPollMs = 5
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        gatt.onWrite = { first.complete(Unit) }
+        val text = sender.send(ByteArray(50))
+        first.await()
+        delay(20)
+        link.onGattLost()
+        delay(150)
+        text.cancel()
+        link.onGattReady().await()
+        assertEquals(NotificationSender.Outcome.SENT, withTimeout(10_000) { sender.send(ByteArray(12)).await() })
+        assertEquals("its first chunk on the old link, then only the next text", listOf(20, 12), sizes(gatt))
+    }
+
+    /** On a link that is up a text on its way still goes out whole: half a text never stays on the watch. */
+    @Test fun aTextCancelledBetweenItsChunksGoesOutWhole(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "A", gatt)
+        val sender = link.notifications.sender
+        sender.spacingMs = 50
+        sender.holdPollMs = 5
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        gatt.onWrite = { first.complete(Unit) }
+        val text = sender.send(ByteArray(50))
+        first.await()
+        text.cancel()
+        assertEquals(NotificationSender.Outcome.SENT, withTimeout(10_000) { sender.send(ByteArray(12)).await() })
+        assertEquals(listOf(20, 20, 10, 12), sizes(gatt))
+    }
+
     @Test fun aSecondDropDropsTheTextAndSaysSo(): Unit = runBlocking {
         val gatt = FakeGatt()
         val link = readyLink(links, "A", gatt)
