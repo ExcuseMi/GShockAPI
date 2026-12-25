@@ -167,6 +167,19 @@ class ConnectionKeepAliveTest {
         assertTrue(TestLog.recentEvents().none { it.contains("leap-second write") && it.contains("skipped") })
     }
 
+    /** The app hears whether the watch asked by itself on a set up link, or in the setup's own read. */
+    @Test fun thirtyNineTwoSaysWhetherItCameByItself() {
+        val live = mutableListOf<Boolean>()
+        singleSetup.timeWhenAsked = { live += it; true }
+        try {
+            kindFourteenUpTo39()
+            receive("0x28 00 00 00 00 00 00 00 00 00")
+            receive("0x39 02")
+            receive("0x39 02")
+            assertEquals(listOf(false, true), live)
+        } finally { singleSetup.timeWhenAsked = { true } }
+    }
+
     private fun kindFourteenUpTo39() {
         singleSetup.reset()
         kind("0x10 00 00 00 00 00 00 00 0E 00")

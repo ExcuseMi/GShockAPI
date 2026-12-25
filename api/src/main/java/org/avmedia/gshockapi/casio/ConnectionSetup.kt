@@ -113,7 +113,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     @Volatile var timeAtSetup: (kind: Int?) -> Boolean = { true }
 
     /** Whether the time goes when the watch asks itself (`39 02`): [org.avmedia.gshockapi.casio.TimeAtSetup.watchAsks] with this link's key. */
-    @Volatile var timeWhenAsked: () -> Boolean = { true }
+    @Volatile var timeWhenAsked: (live: Boolean) -> Boolean = { true }
 
     /**
      * Whether the watch was busy when its link came (in a measurement or exercise screen, or busy with reason 4, as the
@@ -201,7 +201,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         val time = deferredTime ?: return
         deferredTime = null
         ConnectionKeepAlive.log("transfer ended: the held 39 value is answered")
-        on39(time)
+        on39(time, live = false)
     }
 
     /**
@@ -578,7 +578,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     }
 
     /** The watch's `39` value (read at setup, and whenever it notifies again). Kinds 13 and 14 only. */
-    fun on39(data: String) {
+    fun on39(data: String) = on39(data, live = step == Step.DONE)
+
+    private fun on39(data: String, live: Boolean) {
         if (!selfConnect) return
         val value = bytes(data).getOrNull(1) ?: return
         if (busy()) {
@@ -593,7 +595,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         when (value) {
             0 -> if (timeChangeAllowed()) answer(3) else answer(5)
             2 -> {
-                if (runCatching { timeWhenAsked() }.getOrDefault(true)) timeUpdate()
+                if (runCatching { timeWhenAsked(live) }.getOrDefault(true)) timeUpdate()
                 else ConnectionKeepAlive.log("39 02: time not written (held by the app)")
                 step = Step.DONE
             }
