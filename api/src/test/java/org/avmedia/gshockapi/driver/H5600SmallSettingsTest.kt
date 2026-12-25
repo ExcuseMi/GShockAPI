@@ -78,9 +78,10 @@ class H5600SmallSettingsTest {
         for (k in listOf(Keys.COUNTDOWN_TIMER.id, Keys.BREATHING_MINUTES.id, Keys.MONTHLY_RUN_DISTANCE.id, Keys.MONTHLY_RUN_TIME.id)) {
             assertTrue(k, k in dw && k in gbx)
         }
+        // The GBX-H5600 too: on the watch it is chosen between this place and the tide port's.
         assertTrue(Keys.ALMANAC_LOCATION in dw)
-        // The GBX-H5600 takes its place from the tide port.
-        assertFalse(Keys.ALMANAC_LOCATION in gbx)
+        assertTrue(Keys.ALMANAC_LOCATION in gbx)
+        assertTrue(Keys.ALMANAC_LOCATION in Drivers.capabilities("CASIO GM-H5600"))
     }
 
     @Test fun strideResetSetsTheCommandAndKeepsTheRest() {

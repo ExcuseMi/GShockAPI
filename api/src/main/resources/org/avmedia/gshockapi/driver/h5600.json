@@ -7,7 +7,7 @@
   "code_driver": "org.avmedia.gshockapi.driver.H5600Driver",
   "about": "Frame positions count the command code as byte 0, as the requests and answers are on the wire. Every setting is written by read, change only its own bytes, write, read back. 'valid_with' names the settings of the same frame that must be readable too (when the frame has their bytes) before this one is read or written, as the frame's whole layout is checked today. 'verified': false means the layout is in the library code but the code itself says it is not confirmed on this family, or the value was not found in the code.",
   "models": [
-    { "name": "GBX-H5600", "module": "3586", "faces": 4, "capabilities_add": ["face.tide", "tide.send"], "capabilities_remove": ["notifications.pattern", "time.weekday_language", "time.almanac_location"],
+    { "name": "GBX-H5600", "module": "3586", "faces": 4, "capabilities_add": ["face.tide", "tide.send"], "capabilities_remove": ["notifications.pattern", "time.weekday_language"],
       "note": "Its 0x42 answer has no pattern byte. The weekday language byte of 0x13 is written but reads back as 0 (tried 2026-11-30)." },
     { "name": "DW-H5600", "module": "3516", "faces": 3 },
     { "name": "GM-H5600", "module": "3577", "faces": 3 },
@@ -65,7 +65,7 @@
     "profile.birth_date": "0x45 bytes 6 to 9, BCD under the inversion; a real calendar date from 1900 to 2100, as YYYY-MM-DD.",
     "profile.sex": "0x45 byte 1 bit 0 (0 male, 1 female), written only while the whole profile is readable.",
     "timer.countdown": "0x18 bytes 1 to 3: hours, minutes, seconds of the timer's start time, in seconds 1 to 3599 (hours written 0). Checked on a GBX-H5600.",
-    "time.almanac_location": "0x24 00 01, latitude and longitude as big-endian doubles, then 04: the place of the sunrise and sunset, written inside time.sync when the app gives a place. The GBX-H5600 takes its place from the tide port instead. Not checked on a watch yet.",
+    "time.almanac_location": "0x24 00 01, latitude and longitude as big-endian doubles, then 04: the place of the sunrise and sunset, written inside time.sync when the app gives a place. The GBX-H5600 has a choice of its own on the watch: the latest position (this place, or its home city) or the place of its tide port. Not checked on a watch yet.",
     "activities.running": "0x53: the list of 14 slots; switching one activity on adds it at the end, off takes it out; the tail after slot 14 is sent back as read and not compared."
   },
   "settings": [

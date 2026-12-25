@@ -85,6 +85,31 @@ class LinkTimeTest {
         assertEquals("B asks its own watch", "B", b.cache.request("1D00") { "B" })
     }
 
+    /** The GBX-H5600's time sync writes the place the app gives (made up), before the time; without one nothing of it. */
+    @Test fun aGbxTimeSyncWritesTheGivenPlace(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        a.watchInfo.setNameAndModel("CASIO GBX-H5600")
+        watch(a, gatt)
+        val asked = mutableListOf<String>()
+        var place: Pair<Double, Double>? = null
+        val before = org.avmedia.gshockapi.io.AlmanacLocation.provider
+        org.avmedia.gshockapi.io.AlmanacLocation.provider = { asked += it; place }
+        try {
+            withTimeout(10_000) { a.time.set(timeMs = 0L) }
+            assertEquals(listOf("CASIO GBX-H5600"), asked)
+            assertTrue(gatt.writes().toString(), gatt.writes().none { it.startsWith("w 24 00 01") })
+            place = 10.0 to 20.0
+            withTimeout(10_000) { a.time.set(timeMs = 0L) }
+            val writes = gatt.writes()
+            val at = writes.indexOf("w 24 00 01 40 24 00 00 00 00 00 00 40 34 00 00 00 00 00 00 04")
+            assertTrue(writes.toString(), at >= 0)
+            assertTrue("before the time", at < writes.indexOfLast { it.startsWith("w 09 ") })
+        } finally {
+            org.avmedia.gshockapi.io.AlmanacLocation.provider = before
+        }
+    }
+
     @Test fun eachWorldCityAndHomeTimeReadTakesOnlyItsLinksAnswer(): Unit = runBlocking {
         val gattA = FakeGatt()
         val a = readyLink(links, "A", gattA)
