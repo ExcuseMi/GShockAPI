@@ -92,21 +92,31 @@ class LinkTimeTest {
         a.watchInfo.setNameAndModel("CASIO GBX-H5600")
         watch(a, gatt)
         val asked = mutableListOf<String>()
-        var place: Pair<Double, Double>? = null
+        var place: org.avmedia.gshockapi.io.AlmanacLocation.Place? = null
         val before = org.avmedia.gshockapi.io.AlmanacLocation.provider
-        org.avmedia.gshockapi.io.AlmanacLocation.provider = { asked += it; place }
+        org.avmedia.gshockapi.io.AlmanacLocation.provider = { name, zone -> asked += "$name $zone"; place }
+        val written = mutableListOf<Triple<String, org.avmedia.gshockapi.io.AlmanacLocation.Place, Boolean>>()
+        org.avmedia.gshockapi.io.AlmanacLocation.onWritten = { link, at, result -> written += Triple(link, at, result.ok) }
+        a.time.setTimezone("Europe/Berlin")
         try {
             withTimeout(10_000) { a.time.set(timeMs = 0L) }
-            assertEquals(listOf("CASIO GBX-H5600"), asked)
+            assertEquals(listOf("CASIO GBX-H5600 Europe/Berlin"), asked)
             assertTrue(gatt.writes().toString(), gatt.writes().none { it.startsWith("w 24 00 01") })
-            place = 10.0 to 20.0
+            assertTrue(written.toString(), written.isEmpty())
+            place = org.avmedia.gshockapi.io.AlmanacLocation.Place(10.0, 20.0, "test")
             withTimeout(10_000) { a.time.set(timeMs = 0L) }
             val writes = gatt.writes()
             val at = writes.indexOf("w 24 00 01 40 24 00 00 00 00 00 00 40 34 00 00 00 00 00 00 04")
             assertTrue(writes.toString(), at >= 0)
+            assertEquals(listOf(Triple(a.key, place!!, true)), written)
+            // The order of a sync: DST, the place, the city names, the time.
+            val city = writes.indexOfLast { it.startsWith("w 1F 00 ") }
+            val dst = writes.indexOfLast { it.startsWith("w 1D ") || it.startsWith("w 1E ") }
+            assertTrue(writes.toString(), dst in 0 until at && at < city)
             assertTrue("before the time", at < writes.indexOfLast { it.startsWith("w 09 ") })
         } finally {
             org.avmedia.gshockapi.io.AlmanacLocation.provider = before
+            org.avmedia.gshockapi.io.AlmanacLocation.onWritten = null
         }
     }
 

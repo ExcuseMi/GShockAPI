@@ -82,18 +82,24 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
 
     /**
      * The location write in the middle of a time sync: this link's [homeLocationProvider], else the app's [AlmanacLocation]
-     * for this watch, else the last location given. Nothing when none gives a place (the app's switch is off). Never
-     * throws: a bad or missing location must not stop the time. Not checked on a watch yet.
+     * for this watch, else the last location given. Nothing when none gives a place. Never throws: a bad or missing
+     * location must not stop the time. Checked on a GBX-H5600; on the others not yet.
      */
     suspend fun writeLocationInTimeSync() {
         if (!isSupported()) return
-        val provider = homeLocationProvider ?: AlmanacLocation.provider?.let { p -> { p(link.watchInfo.name) } }
-        val loc = if (provider != null) runCatching { provider() }.getOrNull()?.takeIf { isValid(it.first, it.second) } ?: return
-            else homeLocation ?: return
+        val own = homeLocationProvider
+        val app = AlmanacLocation.provider
+        fun given(at: Pair<Double, Double>?) = at?.let { AlmanacLocation.Place(it.first, it.second, "given for this link") }
+        val loc = when {
+            own != null -> runCatching { given(own()) }.getOrNull()
+            app != null -> runCatching { app(link.watchInfo.name, link.time.timeZone) }.getOrNull()
+            else -> given(homeLocation)
+        }?.takeIf { isValid(it.latitude, it.longitude) } ?: return
         try {
-            val result = setHomeLocation(loc.first, loc.second)
+            val result = setHomeLocation(loc.latitude, loc.longitude)
+            runCatching { AlmanacLocation.onWritten?.invoke(link.key, loc, result) }
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
-                "0x24 almanac location written in the time sync (not checked on a watch yet): ${LinkRawSettings.writeWords(result)}",
+                "0x24 almanac location written in the time sync (${loc.from}${if ("GBX" in link.watchInfo.name) "" else "; not checked on this model yet"}): ${LinkRawSettings.writeWords(result)}",
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
