@@ -133,6 +133,9 @@ data object WatchInfo {
     val hasTimeAdjustment: Boolean
         @RequiresApi(Build.VERSION_CODES.O)
         get() = getState().info.hasTimeAdjustment
+    val confirmsConnection: Boolean
+        @RequiresApi(Build.VERSION_CODES.O)
+        get() = getState().info.confirmsConnection
     val hasSecondDial: Boolean
         @RequiresApi(Build.VERSION_CODES.O)
         get() = getState().info.hasSecondDial
@@ -274,6 +277,8 @@ data object WatchInfo {
         val faceCount: Int = 0,
         // Shows phone notifications. A watch that does not may still list the notification characteristic.
         val hasAppNotifications: Boolean = true,
+        // Write the BLE settings (0x11) back unchanged on connect, so the watch stops blinking CNCT.
+        val confirmsConnection: Boolean = false,
     )
 
     // =========================================================================
@@ -395,7 +400,7 @@ data object WatchInfo {
                 hasDateFormat = false,
                 weekLanguageSupported = false,
             ),
-            ModelInfo(model = WatchModel.GA, hasAutoLight = false, hasReminders = true),
+            ModelInfo(model = WatchModel.GA, hasAutoLight = false, hasReminders = true, confirmsConnection = true),
             ModelInfo(model = WatchModel.GB001, hasAutoLight = true, hasReminders = false),
             ModelInfo(model = WatchModel.MSG, hasAutoLight = false, hasReminders = true),
             ModelInfo(
@@ -455,6 +460,7 @@ data object WatchInfo {
                 findButtonUserDefined = true,
                 hasPowerSavingMode = false,
                 hasDoNotDisturb = true,
+                confirmsConnection = true,
             ),
             ModelInfo(
                 // Oceanus analog, single button (A). Supports pairing, time sync (following the

@@ -3,6 +3,7 @@ package org.avmedia.gshockapi.io
 import android.os.Build
 import androidx.annotation.RequiresApi
 import com.google.gson.Gson
+import kotlinx.coroutines.withTimeoutOrNull
 import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.link.WatchLink
 import org.avmedia.gshockapi.model.Settings
@@ -49,6 +50,17 @@ class LinkTimeAdjustment internal constructor(private val link: WatchLink) {
     /** The watch refused the read (`FF 81 11`): the read ends with the defaults. */
     fun onRunError() = answer.complete(TimeAdjustmentInfo())
 
+    /** Reads the BLE settings (0x11) and writes them back unchanged, as the official app does on connect. */
+    suspend fun confirmConnection() {
+        withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { request() }
+        if (original.isEmpty()) {
+            Timber.w("No BLE settings from the watch; connection not confirmed")
+            return
+        }
+        link.command(GetSetMode.SET, Utils.toIntArray(original).map { it.toByte() }.toByteArray())
+        Timber.i("BLE settings written back to confirm the connection")
+    }
+
     /** The read of this link's BLE settings ("GET_TIME_ADJUSTMENT"). */
     fun sendToWatch() {
         link.command(GetSetMode.GET, TimeAdjustmentIOFunctional.buildFetchCommand())
@@ -65,5 +77,9 @@ class LinkTimeAdjustment internal constructor(private val link: WatchLink) {
             },
             onFailure = { Timber.e("Failed to encode time adjustment: ${it.message}") },
         )
+    }
+
+    private companion object {
+        const val CONFIRM_TIMEOUT_MS = 3_000L
     }
 }
