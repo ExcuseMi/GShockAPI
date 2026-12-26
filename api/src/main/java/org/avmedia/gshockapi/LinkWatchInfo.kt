@@ -59,6 +59,7 @@ class LinkWatchInfo internal constructor() {
     val hasStepCounterMock: Boolean get() = info.hasStepCounterMock
     val hasNewTimeFormat: Boolean get() = info.hasNewTimeFormat
     val hasTimeAdjustment: Boolean get() = info.hasTimeAdjustment
+    val confirmsConnection: Boolean get() = info.confirmsConnection
     val hasSecondDial: Boolean get() = info.hasSecondDial
     val hasFineWatchCondition: Boolean get() = info.hasFineWatchCondition
     val hasTimeFormat: Boolean get() = info.hasTimeFormat

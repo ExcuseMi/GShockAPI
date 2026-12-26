@@ -50,7 +50,7 @@ class LinkTimeAdjustment internal constructor(private val link: WatchLink) {
     /** The watch refused the read (`FF 81 11`): the read ends with the defaults. */
     fun onRunError() = answer.complete(TimeAdjustmentInfo())
 
-    /** Reads the BLE settings (0x11) and writes them back unchanged, as the official app does on connect. */
+    /** Reads the BLE settings (0x11) and writes them back unchanged, so a GA or ECB stops blinking CNCT. */
     suspend fun confirmConnection() {
         withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { request() }
         if (original.isEmpty()) {
