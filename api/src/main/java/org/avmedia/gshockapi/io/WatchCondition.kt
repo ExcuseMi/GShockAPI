@@ -3,8 +3,8 @@ package org.avmedia.gshockapi.io
 /**
  * The DW-H5600 family `0x28` answer or notice, code byte first (so "b8" is frame position 8), for example
  * `28 06 1E 00 00 FA 00 00 00 00`. Every byte:
- * - b1: battery level, raw (the H5600 has 6 steps); low together with a low temperature, writes and updates are best
- *   held back;
+ * - b1: battery level, raw 1 to 7 ([h5600BatteryStep]: CHG, LOW, 1 to 4 bars, HIGH); low together with a low
+ *   temperature, writes and updates are best held back;
  * - b2: temperature, signed, degrees Celsius;
  * - b3: flash status, one bit per stored download not yet erased: 0x01 DST rules, 0x02 watch software, 0x04 map,
  *   0x08 and 0x10 GPS chip firmware, 0x20 Bluetooth firmware, 0x40 swim firmware;
@@ -45,6 +45,16 @@ object WatchCondition {
 
     /** The battery level as the watch sends it (b1), before scaling to percent. */
     fun batteryRaw(b: ByteArray?): Int? = at(b, BATTERY_POSITION)
+
+    /** The raw battery levels of the H5600 family: 1 CHG, 2 LOW, 3 to 6 = 1 to 4 bars, 7 HIGH. */
+    const val H5600_BATTERY_MIN = 1
+    const val H5600_BATTERY_MAX = 7
+
+    /**
+     * The H5600 family's battery as a step 0 (CHG) to 6 (HIGH); percent is step * 100 / 6. Null for a raw level the
+     * watch's scale does not have: 0 (no level given) and above 7.
+     */
+    fun h5600BatteryStep(raw: Int?): Int? = raw?.takeIf { it in H5600_BATTERY_MIN..H5600_BATTERY_MAX }?.minus(H5600_BATTERY_MIN)
 
     /** The temperature in degrees Celsius (b2, signed). */
     fun temperature(b: ByteArray?): Int? = at(b, TEMPERATURE_POSITION)?.toByte()?.toInt()

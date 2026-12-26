@@ -2,6 +2,7 @@ package org.avmedia.gshockapi
 
 import android.os.Build
 import androidx.annotation.RequiresApi
+import org.avmedia.gshockapi.io.WatchCondition
 import org.avmedia.gshockapi.protocols.AnalogueProtocol
 import org.avmedia.gshockapi.protocols.H5600Protocol
 import org.avmedia.gshockapi.protocols.MipProtocol
@@ -417,8 +418,9 @@ data object WatchInfo {
                 findButtonUserDefined = true,
                 hasPowerSavingMode = false,
                 shortLightDuration = "1.5s", longLightDuration = "5s",
-                // 0x28 index 0 is a battery step 0..6 (the HA sensor's source): shown on the main screen as step * 100 / 6.
-                hasBatteryLevel = true, batteryLevelLowerLimit = 0, batteryLevelUpperLimit = 6,
+                // 0x28 byte 1 is 1 (CHG) to 7 (HIGH), see WatchCondition.h5600BatteryStep: shown as (raw - 1) * 100 / 6.
+                hasBatteryLevel = true,
+                batteryLevelLowerLimit = WatchCondition.H5600_BATTERY_MIN, batteryLevelUpperLimit = WatchCondition.H5600_BATTERY_MAX,
                 alwaysConnected = true, keepsConnection = true, hasDateFormat = false,
                 weekLanguageSupported = false,
                 hasStepCounter = true,

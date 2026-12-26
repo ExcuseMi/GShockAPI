@@ -74,6 +74,19 @@ class LinkIOTest {
         assertEquals(emptyList<String>(), gattB.writes())
     }
 
+    /** An H5600's read: High is full, CHG at 0 °C is an answer, a level its scale does not have is none, never full. */
+    @Test fun anH5600sBatteryIsReadOnItsOwnScale(): Unit = runBlocking {
+        for ((reply, percent) in listOf("28 07 14" to 100, "28 02 14" to 17, "28 01 00" to 0, "28 08 14" to 0, "28 00 14" to 0)) {
+            val gatt = FakeGatt()
+            val link = readyLink(links, "H" + reply.filter { it != ' ' }, gatt)
+            link.watchInfo.setNameAndModel("CASIO GBX-H5600")
+            val read = async { link.io.status.requestCondition() }
+            waitUntil("28 asked") { gatt.writes().contains("w 28") }
+            answer(link, reply)
+            assertEquals(reply, percent, withTimeout(3_000) { read.await() }.batteryLevel)
+        }
+    }
+
     @Test fun anAlarmAndTimerReadOnAWritesOnAAndTakesOnlyAsAnswers(): Unit = runBlocking {
         val gattA = FakeGatt()
         val gattB = FakeGatt()
