@@ -174,6 +174,17 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     @Volatile var linkNumber = 0
         private set
 
+    /**
+     * Runs [block] only while the link is still number [number], and holds the next link's start off until it returned
+     * ([reset] waits for it): what [block] takes belongs to that link, never to one that came after it. False: another
+     * link, or none, by now; [block] did not run. Keep [block] short, it runs under the setup's lock.
+     */
+    internal fun ifOnLink(number: Int, block: () -> Unit): Boolean = synchronized(lock) {
+        if (linkNumber != number) return@synchronized false
+        block()
+        true
+    }
+
     /** The frames the watch sent on this link (any characteristic): an init that got no `0x10` still knows it answered. */
     @Volatile var framesThisLink = 0
         private set

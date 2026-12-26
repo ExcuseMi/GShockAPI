@@ -87,7 +87,15 @@ class GShockAPI(
         if (connectedStatus == "OK") {
             // Several watches: the one asked for, on its own link; else the single-watch link, as before.
             val own = deviceId?.takeIf { Connection.concurrent && it.isNotEmpty() }?.let { Connection.linkOf(it) }
-            if (own != null) initialized(own.api, own.api.initialize(), deviceId) else init()
+            if (own != null) {
+                val number = own.api.linkNumber
+                initialized(own.api.initialize(number), deviceId) { Connection.disconnectLink(own, number) }
+            } else if (Connection.concurrent && !deviceId.isNullOrEmpty() && !Connection.isConnected(deviceId)) {
+                // Its link ended and was let go already: the single-watch link is not this watch's.
+                org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(InitCheck.LINK_ENDED)
+            } else {
+                init()
+            }
         }
     }
 
@@ -95,27 +103,15 @@ class GShockAPI(
     override suspend fun init(): Boolean {
         Timber.i(" >>> init called...")
         IO.init()
-        return initialized(one, one.initialize(), null)
+        val number = one.linkNumber
+        return initialized(one.initialize(), one.info.address.ifEmpty { null }) { Connection.disconnectLink(org.avmedia.gshockapi.casio.WatchLink.single, number) }
     }
 
-    /** What follows the initialization of [api]'s watch; [address]: the watch to let go after a silent link (null: the single-watch one). */
-    private fun initialized(api: WatchApi, decision: InitCheck.Decision, address: String?): Boolean {
-        val of = address ?: api.info.address.ifEmpty { null }
-        if (!decision.complete && decision.error == null) {
-            // A silent link: release it quietly; the watch advertises again and the next attempt starts.
-            runCatching { if (address != null) disconnect(address) else disconnect() }
-            ProgressEvents.onNext("ConnectionFailed", null, of)
-            return false
-        }
-        if (decision.error != null) {
-            Timber.e(decision.error)
-            ProgressEvents.onNext("Error", decision.error, of)
-            return false
-        }
-        ProgressEvents.onNext("ButtonPressedInfoReceived", null, of)
-        ProgressEvents.onNext("WatchInitializationCompleted", null, of)
-        Timber.i("Watch initialization complete event emitted")
-        return true
+    /** What follows the initialization of the watch [of] ([InitCheck.finish]); [release] lets go of the link it began on. */
+    private fun initialized(decision: InitCheck.Decision, of: String?, release: () -> Boolean): Boolean {
+        decision.error?.let { Timber.e(it) }
+        return InitCheck.finish(decision, release) { event, payload -> ProgressEvents.onNext(event, payload, of) }
+            .also { if (it) Timber.i("Watch initialization complete event emitted") }
     }
 
     /**

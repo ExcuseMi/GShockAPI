@@ -98,6 +98,11 @@ object Connection {
             synchronized(this) {
                 bleManager.also { bleManager = null }
             }
+        closed(manager)
+    }
+
+    /** The single-watch manager was let go ([bleManager] no longer holds it): its jobs end, it closes. */
+    private fun closed(manager: IGShockManager?) {
         if (manager != null) Timber.i("Releasing BLE manager; next connection will create a fresh manager")
         WatchLink.single.jobs.detach("The link to the watch was closed.")
         manager?.release()
@@ -118,7 +123,7 @@ object Connection {
     /** The links of the watches connected with [concurrent] on, by address (upper case): one per watch. */
     val links: WatchLinks = WatchLinks()
 
-    private class Other(val manager: IGShockManager, val link: org.avmedia.gshockapi.link.WatchLink)
+    private class Other(val manager: GShock, val link: org.avmedia.gshockapi.link.WatchLink)
 
     /** The watches on links of their own, by address (upper case). */
     private val others = ConcurrentHashMap<String, Other>().also { o ->
@@ -184,9 +189,18 @@ object Connection {
                 made = manager
                 Timber.i("Created BLE manager for watch ${org.avmedia.gshockapi.log.LogAddress.short(address)}")
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection opened for ${org.avmedia.gshockapi.log.LogAddress.short(address)} beside ${org.avmedia.gshockapi.log.LogAddress.short(others.keys).ifEmpty { "none" }}")
-                Other(manager, link).also { others[key(address)] = it }
+                keep(address, manager, link)
             }
         }
+
+    /** The watch with [address] is on [link] with [manager] from now on. */
+    private fun keep(address: String, manager: GShock, link: org.avmedia.gshockapi.link.WatchLink): Other =
+        Other(manager, link).also { others[key(address)] = it }
+
+    /** A test's watch: [link] with a [manager] that needs no radio. */
+    internal fun keepForTest(address: String, manager: GShock, link: org.avmedia.gshockapi.link.WatchLink) {
+        keep(address, manager, link)
+    }
 
     /** Ends the connection of a watch on its own link: its jobs end, its link is forgotten. */
     private fun releaseOther(address: String, why: String) {
@@ -195,6 +209,33 @@ object Connection {
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection closed for ${org.avmedia.gshockapi.log.LogAddress.short(address)} ($why)")
         links.close(key(address))
         other.manager.release()
+    }
+
+    /**
+     * Closes the connection of [link]'s watch only while it is still on its link [number]
+     * ([org.avmedia.gshockapi.casio.ConnectionSetup.linkNumber]); false: that link ended or was replaced, nothing is
+     * closed. The look and the taking are one step under the setup's lock, which the end of a link and the start of the
+     * next one need too: a link that came up meanwhile is never the one closed. The closing itself runs outside it.
+     */
+    internal fun disconnectLink(link: org.avmedia.gshockapi.link.WatchLink, number: Int): Boolean {
+        if (link === WatchLink.single) {
+            var manager: IGShockManager? = null
+            val same = link.connection.setup.ifOnLink(number) { synchronized(this) { manager = bleManager; bleManager = null } }
+            if (same) closed(manager)
+            return same
+        }
+        val address = link.key
+        val other = others[key(address)]?.takeIf { it.link === link } ?: return false
+        var taken = false
+        // Both at once for [otherFor]: a connect from now on makes a link and a manager of its own.
+        link.connection.setup.ifOnLink(number) {
+            synchronized(this) { taken = others.remove(key(address), other).also { if (it) links.forget(link) } }
+        }
+        if (!taken) return false
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("Connection closed for ${org.avmedia.gshockapi.log.LogAddress.short(address)} (disconnect)")
+        link.close()
+        other.manager.release()
+        return true
     }
 
     /** Names [link]'s watch, as the first link's connection does through [WatchInfo]. */

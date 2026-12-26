@@ -4,8 +4,14 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.casio.ConnectionKeepAlive
@@ -60,9 +66,45 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /**
      * The per-watch part of a connection's start: app information, the button info, the decision on it
-     * ([InitCheck.decide]) and, when the connection carries on, the model's own first steps.
+     * ([InitCheck.decide]) and, when the connection carries on, the model's own first steps. It belongs to the link that
+     * is up when it starts: when that one ends, it ends ([InitCheck.Decision.linkEnded]).
      */
-    suspend fun initialize(): InitCheck.Decision {
+    suspend fun initialize(): InitCheck.Decision = initialize(linkNumber)
+
+    /** The number of this watch's link now: every link that comes up, and every end of one, has another. */
+    internal val linkNumber: Int get() = link.connection.setup.linkNumber
+
+    /** Whether the link [number] is still the one up. */
+    private fun isOn(number: Int): Boolean =
+        linkNumber == number && link.state.value != org.avmedia.gshockapi.link.LinkState.DISCONNECTED
+
+    /** [initialize] of the link [number]: an answer, a kind or a silence of a later link is never taken for this one's. */
+    internal suspend fun initialize(number: Int): InitCheck.Decision {
+        val decision = if (isOn(number)) whileOn(number) { initializeOn(number) } else null
+        if (decision != null && isOn(number)) return decision
+        return InitCheck.linkEnded().also { it.log?.let(ConnectionKeepAlive::log) }
+    }
+
+    /** [block]'s result, or null as soon as the link [number] is no longer up: [block] is cancelled then. */
+    private suspend fun <T : Any> whileOn(number: Int, block: suspend () -> T): T? = coroutineScope {
+        val work = async { block() }
+        val watch = launch {
+            while (isOn(number)) delay(LINK_POLL_MS)
+            work.cancel()
+        }
+        try {
+            work.await()
+        } catch (cancelled: CancellationException) {
+            // The caller's own cancellation, or one that is not the link's end, goes on as it is.
+            currentCoroutineContext().ensureActive()
+            if (isOn(number)) throw cancelled
+            null
+        } finally {
+            watch.cancel()
+        }
+    }
+
+    private suspend fun initializeOn(number: Int): InitCheck.Decision {
         try {
             if (withTimeoutOrNull(INITIALIZATION_REQUEST_TIMEOUT_MS) { getAppInfo() } == null) {
                 Timber.w("Timed out waiting for app info; continuing watch initialization")
@@ -93,6 +135,8 @@ class WatchApi internal constructor(private val link: WatchLink) {
                 .onFailure { if (it is CancellationException) throw it }.getOrNull()
         }
         val decision = InitCheck.decide(button, setup.isAutomaticConnect(), kindKnown = setup.lastKind != null, framesSeen = setup.framesThisLink)
+        // What was read above is this link's only while it is still up.
+        if (!isOn(number)) return InitCheck.linkEnded()
         decision.log?.let {
             if (decision.error == null) Timber.i(it) else Timber.w(it)
             ConnectionKeepAlive.log(it)
@@ -449,6 +493,9 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     private companion object {
         const val INITIALIZATION_REQUEST_TIMEOUT_MS = 3_000L
+
+        /** How often a running init looks whether its link is still up. */
+        const val LINK_POLL_MS = 100L
 
         /** An H5600 needs 2 s between two texts, the other models 0.5 s. */
         const val H5600_TEXT_SPACING_MS = 2_000L

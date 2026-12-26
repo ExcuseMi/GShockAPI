@@ -573,6 +573,9 @@ class WatchLinks(private val scope: CoroutineScope = CoroutineScope(SupervisorJo
 
     fun all(): List<WatchLink> = links.values.toList()
 
+    /** Forgets [link] itself, never another one opened under its key; its caller closes it. False when it is not here. */
+    internal fun forget(link: WatchLink): Boolean = links.remove(link.key, link)
+
     /** Ends every job of [key] and forgets the link. */
     fun close(key: String) {
         links.remove(key)?.close()
