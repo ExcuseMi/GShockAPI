@@ -172,7 +172,14 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     private class Transfer(
         val sync: H5600LifeLogSync,
         val zone: ZoneId,
+        val handoff: Handoff,
     ) {
+        /** The name its confirmed blocks are kept under ([LifeLogKeeper]). */
+        val read = LifeLogKept.newRead()
+
+        /** The step goal the setup read. */
+        @Volatile var stepGoal: Int? = null
+
         val notifications = mutableListOf<ByteArray>()
         val announcements = mutableMapOf<Int, Int>()
         val setupReplies = Channel<ByteArray>(Channel.UNLIMITED)
@@ -251,6 +258,40 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         /** Where this attempt's time went; set when the attempt starts, read and written under the reader's lock. */
         var phases: LifeLogPhases? = null
     }
+
+    /**
+     * What a request read, until it is known who takes it: the caller, else the app's [LifeLogKeeper]. The read's job goes
+     * on when its caller stops waiting, and a dropped link ends the job before it can give a result: in both the data
+     * goes to the keeper, once.
+     */
+    private inner class Handoff {
+        private var data: StepCounterData? = null
+        private var ended = false
+
+        /** The read has [d]; the caller is gone already: to the keeper now. */
+        fun offer(d: StepCounterData) {
+            val late = synchronized(this) { data = d; ended }
+            if (late) keep(d)
+        }
+
+        /** Whether the read had data to give. */
+        val offered: Boolean get() = synchronized(this) { data != null }
+
+        /** The request ends and gave its caller [given]. */
+        fun end(given: StepCounterData?) {
+            val left = synchronized(this) { ended = true; data }
+            if (left != null && left !== given) keep(left)
+        }
+
+        private fun keep(d: StepCounterData) {
+            val read = d.keptAs ?: return
+            org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read not taken by its caller: steps ${d.currentDaySteps} from its confirmed blocks are kept")
+            runCatching { LifeLogKept.keeper?.notGiven(keptFor(), read, d) }.onFailure { Timber.w(it, "H5600: keeping the LifeLog read failed") }
+        }
+    }
+
+    /** The watch the kept blocks belong to: its address when known, else its link's key. */
+    private fun keptFor(): String = link.watchInfo.address.ifEmpty { link.key }
 
     /** Runs after every decoded read with its `0x28` answer: starts the workout download (its own job, after this one). */
     @Volatile
@@ -374,6 +415,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         workoutsTried = false
         firstAttemptDone = false
         requestStartedMs = System.currentTimeMillis()
+        val handoff = Handoff()
+        var given: StepCounterData? = null
         try {
             // Known busy already (its last 0x28): not even the setup's reads go out.
             if (WatchQuiet.holdsNow(link.key, LIFELOG_CODE)) {
@@ -391,10 +434,10 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time. The short interval is asked again when the transfer really starts.
             val out = link.fast.hold(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ) {
-                link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.ask("LifeLog transfer"); runAttempts(peek, this) }.await()
+                link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) { link.speed.ask("LifeLog transfer"); runAttempts(peek, this, handoff) }.await()
             }
             return when (out) {
-                is JobOutcome.Done -> out.value
+                is JobOutcome.Done -> out.value.also { given = it }
                 is JobOutcome.Failed -> {
                     lastError =
                         if (out.reason == FailReason.DISCONNECTED) "The watch disconnected during the LifeLog read. It is read again at the next connection."
@@ -406,6 +449,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         } finally {
             _status.value = null
             synchronized(lock) { requestRunning = false }
+            handoff.end(given)
         }
     }
 
@@ -455,7 +499,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     }
 
     /** Up to [MAX_TRANSFER_ATTEMPTS] attempts; a dropped link, a watch not ready or a damaged block ends them at once. */
-    private suspend fun runAttempts(peek: Boolean, job: JobScope): StepCounterData {
+    private suspend fun runAttempts(peek: Boolean, job: JobScope, handoff: Handoff): StepCounterData {
         lastReadDone = false
         for (attempt in 1..MAX_TRANSFER_ATTEMPTS) {
             _status.value =
@@ -471,7 +515,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             }
             val outcome =
                 if (linkLostDuringRequest)AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
-                else ReadAwake.during(AWAKE_MAX_MS) { runAttempt(ZoneId.systemDefault(), peek, job, last = attempt == MAX_TRANSFER_ATTEMPTS) }
+                else ReadAwake.during(AWAKE_MAX_MS) { runAttempt(ZoneId.systemDefault(), peek, job, handoff, last = attempt == MAX_TRANSFER_ATTEMPTS) }
             if (outcome.lost || linkLostDuringRequest) {
                 lastError = "The watch disconnected during the LifeLog read. It is read again at the next connection."
                 org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped: the link dropped (attempt $attempt)")
@@ -500,8 +544,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
      * One attempt: setup, START, polls, then the data. restart = true when the watch stopped answering. [last]: no attempt
      * follows this one.
      */
-    private suspend fun runAttempt(zone: ZoneId, peek: Boolean, job: JobScope, last: Boolean): AttemptOutcome {
-        val transfer = Transfer(syncFor(peek), zone)
+    private suspend fun runAttempt(zone: ZoneId, peek: Boolean, job: JobScope, handoff: Handoff, last: Boolean): AttemptOutcome {
+        val transfer = Transfer(syncFor(peek), zone, handoff)
         val attemptStartedMs = System.currentTimeMillis()
         // The wait for the link belongs to the first attempt only.
         val first = !firstAttemptDone
@@ -517,7 +561,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         try {
             Timber.i("H5600: LifeLog attempt start (peek=$peek, zone=$zone)")
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read starts (peek=$peek, ending ${transfer.sync.ending})")
-            val stepGoal = runSetup(transfer, job)
+            val stepGoal = runSetup(transfer, job).also { transfer.stepGoal = it }
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             Timber.i("H5600: setup finished, step goal=$stepGoal")
             // In a measurement or exercise screen: no START, no polls (they disturbed the measurement); read when it ends.
@@ -585,7 +629,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                     transfer.busy -> busyUntilNextLink()
                     transfer.silent -> AttemptOutcome(StepCounterData.unavailable(), restart = true, stop = "the watch was not ready in ${readyWaitMs / 1000} s")
                     // Timed out: like a stall, only the confirmed blocks are kept; the rest stays on the watch.
-                    transfer.damagedBlock != null || transfer.stalled || transfer.timedOut -> afterStall(transfer, stepGoal)
+                    transfer.damagedBlock != null || transfer.stalled || transfer.timedOut -> afterStall(transfer)
                     else -> null
                 }
             if (outcome != "done") {
@@ -613,13 +657,13 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
             if (checksumFailed(snapshot.first, snapshot.second)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
             val decoded =
-                H5600HealthDecoder.decode(
+                H5600HealthDecoder.decodeEach(
                     notifications = snapshot.first,
                     announcedLengths = snapshot.second,
                     zone = transfer.zone,
                     stepGoal = stepGoal,
                     watchCondition = transfer.watchCondition,
-                )
+                )?.copy(keptAs = transfer.read)?.also { handoff.offer(it) }
             if (decoded == null) {
                 val stream = H5600HealthDecoder.lifeLogStream(snapshot.first, snapshot.second)
                 Timber.w("H5600: no LifeLog header in ${stream.size} stream bytes; first bytes ${hex(stream, 20)}")
@@ -657,9 +701,41 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             link.connection.setup.onTransferEnded()
             transfer.setupReplies.close()
             transfer.outbox.close()
+            keepConfirmed(transfer)
             Timber.i("H5600: attempt end")
         }
     }
+
+    /**
+     * An attempt that ends without a result (the link dropped, the job was cancelled, an error) still has the blocks the
+     * watch confirmed: it does not send them again, so they are offered as what the read brought. Nothing here suspends:
+     * it also runs in a cancelled job.
+     */
+    private fun keepConfirmed(transfer: Transfer) {
+        if (transfer.handoff.offered || synchronized(lock) { transfer.confirmed.isEmpty() }) return
+        runCatching {
+            val (notifications, announced, blocks) = confirmedPart(transfer)
+            val kept = decodeConfirmed(transfer, notifications, announced) ?: return
+            // Its `0x28` is not passed on: it would ask for a read on a link that is gone.
+            WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, null, kept)
+            logSections(kept, announced, transfer.watchCondition, " (ended early, $blocks confirmed blocks)")
+            transfer.handoff.offer(kept)
+        }.onFailure { Timber.w(it, "H5600: the confirmed blocks could not be decoded") }
+    }
+
+    /** The notifications up to the last confirmed block, the confirmed blocks' announcements and their number. */
+    private fun confirmedPart(transfer: Transfer): Triple<List<ByteArray>, Map<Int, Int>, Int> =
+        synchronized(lock) {
+            Triple(
+                transfer.notifications.take(transfer.confirmedNotifications),
+                LinkedHashMap(transfer.announcements.filterKeys { it in transfer.confirmed }),
+                transfer.confirmed.size,
+            )
+        }
+
+    private fun decodeConfirmed(transfer: Transfer, notifications: List<ByteArray>, announced: Map<Int, Int>): StepCounterData? =
+        H5600HealthDecoder.decodeEach(notifications, announced, transfer.zone, transfer.stepGoal, transfer.watchCondition)
+            ?.copy(stoppedEarly = true, keptAs = transfer.read)
 
     /**
      * The watch sent END. [LifeLogEnding.ECHO]: the echo went out from the outbox already. [LifeLogEnding.CLOSE]: no echo,
@@ -786,14 +862,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
      * is still on the watch for the next read. Nothing confirmed yet: the attempt is tried again after a stall, not after a
      * damaged block (its next attempt did not work either).
      */
-    private fun afterStall(transfer: Transfer, stepGoal: Int?): AttemptOutcome {
-        val (notifications, announced, blocks) = synchronized(lock) {
-            Triple(
-                transfer.notifications.take(transfer.confirmedNotifications),
-                LinkedHashMap(transfer.announcements.filterKeys { it in transfer.confirmed }),
-                transfer.confirmed.size,
-            )
-        }
+    private fun afterStall(transfer: Transfer): AttemptOutcome {
+        val (notifications, announced, blocks) = confirmedPart(transfer)
         val damaged = transfer.damagedBlock
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log(
             when {
@@ -803,7 +873,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             },
         )
         if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
-        val kept = if (blocks == 0) null else H5600HealthDecoder.decode(notifications, announced, transfer.zone, stepGoal, transfer.watchCondition)
+        val kept = if (blocks == 0) null else decodeConfirmed(transfer, notifications, announced)
         if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged, stop = damaged?.let { "a damaged block before any was confirmed" })
         WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept, transfer.watchConditionAt)
         logSections(kept, announced, transfer.watchCondition, " (stopped early, $blocks confirmed blocks)")
@@ -811,7 +881,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             if (damaged != null) "A LifeLog block arrived damaged ($damaged). What came before it is kept; the rest is read at the next read."
             else "The watch stopped answering during the LifeLog read. What it had sent is kept; the rest is read at the next read."
         org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read stopped early: steps ${kept.currentDaySteps} from $blocks confirmed blocks, the rest stays on the watch")
-        return AttemptOutcome(kept.copy(stoppedEarly = true), restart = false)
+        transfer.handoff.offer(kept)
+        return AttemptOutcome(kept, restart = false)
     }
 
     /** The watch answered busy (reason 4) from the first poll: the read ends now and is for its next link. Expected: no warning. */
@@ -1072,6 +1143,8 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                                 finish(transfer)
                                 return
                             }
+                            // Kept before its echo goes out: from then on the watch may not send it again.
+                            keepBlock(transfer, bytes[2].toInt() and 0xFF)
                             if (transfer.confirmed.add(bytes[2].toInt() and 0xFF)) transfer.phases?.blockConfirmed()
                             transfer.confirmedNotifications = transfer.notifications.size
                         }
@@ -1112,6 +1185,16 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             }
             if (nowDone) finish(transfer)
         }
+    }
+
+    /** Hands the block [index] that just ended whole to the app's [LifeLogKeeper], when there is one. Called under [lock]. */
+    private fun keepBlock(transfer: Transfer, index: Int) {
+        val keeper = LifeLogKept.keeper ?: return
+        runCatching {
+            val block = LifeLogKept.block(index, transfer.announcements[index], transfer.notifications.drop(transfer.confirmedNotifications))
+            val first = transfer.confirmed.isEmpty()
+            keeper.confirmed(keptFor(), transfer.read, if (first) LifeLogKept.start(transfer.zone, transfer.stepGoal, transfer.watchCondition) + block else block)
+        }.onFailure { Timber.w(it, "H5600: the block could not be kept outside memory") }
     }
 
     /**

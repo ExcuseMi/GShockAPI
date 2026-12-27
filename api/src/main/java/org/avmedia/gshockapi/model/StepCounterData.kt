@@ -54,6 +54,8 @@ data class StepCounterData(
      * not a failure. Null for every other read.
      */
     val atNextLink: String? = null,
+    /** The name of the read its confirmed blocks were kept under ([org.avmedia.gshockapi.io.LifeLogKeeper]); null: not kept. */
+    val keptAs: String? = null,
 ) {
     companion object {
         /**

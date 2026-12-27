@@ -137,26 +137,135 @@ object H5600HealthDecoder {
         stepGoal: Int? = null,
         watchCondition: ByteArray? = null,
     ): StepCounterData? {
+        return decodeStream(lifeLogStream(notifications, announcedLengths), announcedLengths, zone, stepGoal, watchCondition)
+    }
+
+    /**
+     * [decode] for blocks the watch does not send again: a section that cannot be decoded is left out (logged), the
+     * others are kept.
+     */
+    fun decodeEach(
+        notifications: List<ByteArray>,
+        announcedLengths: Map<Int, Int>,
+        zone: ZoneId,
+        stepGoal: Int? = null,
+        watchCondition: ByteArray? = null,
+    ): StepCounterData? {
         val stream = lifeLogStream(notifications, announcedLengths)
+        return eachSection(announcedLengths.keys) { without -> decodeStream(stream, announcedLengths, zone, stepGoal, watchCondition, without) }
+    }
+
+    /** [decode] with every section of [tags]; when that throws, with those that do not make it throw. */
+    internal fun <T> eachSection(
+        tags: Set<Int>,
+        decode: (without: Set<Int>) -> T,
+    ): T {
+        runCatching { return decode(emptySet()) }
+        val bad = tags.toMutableSet()
+        for (tag in tags) if (runCatching { decode(bad - tag) }.isSuccess) bad -= tag
+        org.avmedia.gshockapi.log.LibraryLog.log(
+            org.avmedia.gshockapi.log.LibraryLog.Source.Health,
+            "LifeLog: sections left out, they cannot be decoded: ${bad.joinToString(" ") { "%02X".format(it) }}",
+        )
+        return decode(bad)
+    }
+
+    /**
+     * A read [data] put together with the [earlier] ones of the same watch that stopped early (their
+     * [StepCounterData.raw]). A block whose confirm did not reach the watch is sent again: its step and energy slots
+     * already in an earlier read (the same time and value) are left out, so they count once. The stages of a night
+     * ([TAG_SLEEP_STAGES]) that came before its times ([TAG_NIGHT]) are laid on it. [data] itself when there is nothing
+     * to do.
+     */
+    fun joined(
+        data: StepCounterData,
+        earlier: List<ByteArray>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): StepCounterData {
+        val stream = data.raw ?: return data
+        val before = earlier.mapNotNull { s -> framesOf(s)?.let { s to it } }
+        val frames = framesOf(stream) ?: return data
+        if (before.isEmpty()) return data
+        fun slots(tag: Int) = before.flatMap { (s, f) -> slotsByTime(s, f, tag) }.toSet()
+        val stages =
+            if (TAG_NIGHT !in frames || TAG_SLEEP_STAGES in frames) null
+            else before.mapNotNull { (s, f) -> frameBody(s, locateFrames(s, f), TAG_SLEEP_STAGES) }.lastOrNull { b ->
+                // Record i of the stages belongs to record i of the nights: only as many as there are nights.
+                b.size / H5600SleepDecoder.STAGE_RECORD_BYTES * H5600SleepDecoder.NIGHT_RECORD_BYTES == frames.getValue(TAG_NIGHT) - FRAME_HEADER_SIZE
+            }
+        val again = runCatching {
+            decodeStream(stream, frames, zone, had = mapOf(TAG_STEPS to slots(TAG_STEPS), TAG_ENERGY to slots(TAG_ENERGY)), stages = stages)
+        }.getOrNull() ?: return data
+        val health = again.h5600!!
+        return data.copy(
+            hourlySteps = again.hourlySteps, hourlyByHour = again.hourlyByHour, hourlyIntervals = again.hourlyIntervals,
+            h5600 = data.h5600?.copy(
+                hourlyKcal = health.hourlyKcal, earlierHours = health.earlierHours,
+                sleep = if (stages == null) data.h5600.sleep else health.sleep,
+            ),
+        )
+    }
+
+    /** The frames of a decoded [stream] by type, with their lengths as announced (each frame starts with both); null when they do not fill it. */
+    private fun framesOf(stream: ByteArray): Map<Int, Int>? {
+        val out = LinkedHashMap<Int, Int>()
+        var pos = HEADER_SIZE
+        while (pos < stream.size) {
+            if (pos + FRAME_HEADER_SIZE > stream.size) return null
+            val length = ByteBuffer.wrap(stream, pos + 1, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (length < FRAME_HEADER_SIZE || length > stream.size - pos) return null
+            out[unsigned(stream, pos)] = length
+            pos += length
+        }
+        return out.takeIf { pos == stream.size }
+    }
+
+    /** The 5-minute slot number (since the epoch) and value of each record of the slot frame [tag]. */
+    private fun slotsByTime(
+        stream: ByteArray,
+        frames: Map<Int, Int>,
+        tag: Int,
+    ): List<Pair<Long, Int>> {
+        val newest = (utcOf(stream) ?: return emptyList()).toEpochSecond() / (SLOT_MINUTES * 60)
+        return frameRecords(stream, locateFrames(stream, frames), tag).mapIndexed { i, (value, _) -> newest - i to value }
+    }
+
+    /** The header's moment; null when it is no date. */
+    private fun utcOf(stream: ByteArray): OffsetDateTime? =
+        runCatching {
+            OffsetDateTime.of(
+                LocalDateTime.of(
+                    2000 + unsigned(stream, 5),
+                    unsigned(stream, 6),
+                    unsigned(stream, 7),
+                    unsigned(stream, 8),
+                    unsigned(stream, 9),
+                ),
+                ZoneOffset.UTC,
+            )
+        }.getOrNull()
+
+    /**
+     * [decode] from the decoded [stream]. [without]: sections taken as not there. [had]: slots of a section ([slotsByTime])
+     * another read brought, left out. [stages]: the stage timelines of the nights when this stream has none.
+     */
+    private fun decodeStream(
+        stream: ByteArray,
+        announcedLengths: Map<Int, Int>,
+        zone: ZoneId,
+        stepGoal: Int? = null,
+        watchCondition: ByteArray? = null,
+        without: Set<Int> = emptySet(),
+        had: Map<Int, Set<Pair<Long, Int>>> = emptyMap(),
+        stages: ByteArray? = null,
+    ): StepCounterData? {
         if (stream.size < HEADER_SIZE || !stream.copyOfRange(0, HEADER_MAGIC.size).contentEquals(HEADER_MAGIC)) {
             return null
         }
 
         val buffer = ByteBuffer.wrap(stream).order(ByteOrder.LITTLE_ENDIAN)
         // A header whose moment is no date (a damaged stream) is no LifeLog header either: null, never a throw.
-        val utcTime =
-            runCatching {
-                OffsetDateTime.of(
-                    LocalDateTime.of(
-                        2000 + unsigned(stream, 5),
-                        unsigned(stream, 6),
-                        unsigned(stream, 7),
-                        unsigned(stream, 8),
-                        unsigned(stream, 9),
-                    ),
-                    ZoneOffset.UTC,
-                )
-            }.getOrNull() ?: return null
+        val utcTime = utcOf(stream) ?: return null
         val localTime = utcTime.atZoneSameInstant(zone).toLocalDateTime()
 
         // Bytes 14 to 17: the day's steps, u32 little-endian (a u16 with zero high bytes was read before; same value below 65536).
@@ -164,7 +273,9 @@ object H5600HealthDecoder {
         val stepsReadable = steps <= MAX_DAY_STEPS
         val energyRaw = buffer.getShort(18).toInt() and 0xFFFF
 
-        val spans = locateFrames(stream, announcedLengths)
+        val spans = locateFrames(stream, announcedLengths) - without
+        val newestSlot = utcTime.toEpochSecond() / (SLOT_MINUTES * 60)
+        fun had(tag: Int, index: Int, value: Int) = (newestSlot - index to value) in had[tag].orEmpty()
         val warnings = mutableListOf("header step total is not verified against the app on every day")
         if (!stepsReadable) warnings += "header step total not reported: header layout not recognised"
 
@@ -180,7 +291,7 @@ object H5600HealthDecoder {
         val earlierRaw = sortedMapOf<java.time.LocalDate, Array<Long?>>()
         // Steps and energy are separate sections: a read that brought only one of them still has its slots.
         stepRecords.forEachIndexed { index, (slotSteps, _) ->
-            if (slotSteps > MAX_SLOT_VALUE) return@forEachIndexed
+            if (slotSteps > MAX_SLOT_VALUE || had(TAG_STEPS, index, slotSteps)) return@forEachIndexed
             val t = slotTime(index)
             val hours = if (t.toLocalDate() == localTime.toLocalDate()) hourly else earlierSteps.getOrPut(t.toLocalDate()) { arrayOfNulls(HOURS) }
             hours[t.hour] = (hours[t.hour] ?: 0) + slotSteps
@@ -188,7 +299,7 @@ object H5600HealthDecoder {
         }
         val hourlyRaw = arrayOfNulls<Long>(HOURS)
         energyRecords.forEachIndexed { index, (raw, _) ->
-            if (raw > MAX_SLOT_VALUE) return@forEachIndexed
+            if (raw > MAX_SLOT_VALUE || had(TAG_ENERGY, index, raw)) return@forEachIndexed
             val t = slotTime(index)
             val hours = if (t.toLocalDate() == localTime.toLocalDate()) hourlyRaw else earlierRaw.getOrPut(t.toLocalDate()) { arrayOfNulls(HOURS) }
             hours[t.hour] = (hours[t.hour] ?: 0L) + raw
@@ -229,7 +340,7 @@ object H5600HealthDecoder {
                 recentHeartRate = recentHeartRate(stream, spans),
                 sleep =
                     H5600SleepDecoder.decode(
-                        frameBody(stream, spans, TAG_SLEEP_STAGES),
+                        frameBody(stream, spans, TAG_SLEEP_STAGES) ?: stages,
                         frameBody(stream, spans, TAG_NIGHT),
                         zone,
                     ),
