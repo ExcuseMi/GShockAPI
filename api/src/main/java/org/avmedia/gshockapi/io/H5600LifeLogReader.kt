@@ -177,6 +177,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         /** The name its confirmed blocks are kept under ([LifeLogKeeper]). */
         val read = LifeLogKept.newRead()
 
+        /** The watch's END came and was answered: its confirmed blocks are all it had. */
+        @Volatile var ended = false
+
         /** The step goal the setup read. */
         @Volatile var stepGoal: Int? = null
 
@@ -620,7 +623,10 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             // END gets the ending of this read (ECHO: the echo went out already; CLOSE: the close sequence). An attempt
             // without END: see [H5600LifeLogSync.failedAttemptEnd] (after the close sequence or the abort the next attempt
             // on the same link passed the handshake but the watch announced no data).
-            if (!transfer.lost && outcome == "done") endTransfer(transfer, job)
+            if (!transfer.lost && outcome == "done") {
+                endTransfer(transfer, job)
+                if (!transfer.lost) keepEnd(transfer)
+            }
             lastReadDone = outcome == "done"
             if (transfer.lost) return AttemptOutcome(StepCounterData.unavailable(), restart = false, lost = true)
             val failed =
@@ -655,7 +661,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                         "${snapshot.first.size} CONVOY notifications, announcements=${snapshot.second}",
             )
 
-            if (checksumFailed(snapshot.first, snapshot.second)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
+            if (checksumFailed(snapshot.first, snapshot.second, synchronized(lock) { transfer.confirmed.size })) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
             val decoded =
                 H5600HealthDecoder.decodeEach(
                     notifications = snapshot.first,
@@ -718,7 +724,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val kept = decodeConfirmed(transfer, notifications, announced) ?: return
             // Its `0x28` is not passed on: it would ask for a read on a link that is gone.
             WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, null, kept)
-            logSections(kept, announced, transfer.watchCondition, " (ended early, $blocks confirmed blocks)")
+            logSections(kept, announced, transfer.watchCondition, " (not given to its caller, $blocks confirmed blocks)")
             transfer.handoff.offer(kept)
         }.onFailure { Timber.w(it, "H5600: the confirmed blocks could not be decoded") }
     }
@@ -735,7 +741,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     private fun decodeConfirmed(transfer: Transfer, notifications: List<ByteArray>, announced: Map<Int, Int>): StepCounterData? =
         H5600HealthDecoder.decodeEach(notifications, announced, transfer.zone, transfer.stepGoal, transfer.watchCondition)
-            ?.copy(stoppedEarly = true, keptAs = transfer.read)
+            ?.copy(stoppedEarly = !transfer.ended, keptAs = transfer.read)
 
     /**
      * The watch sent END. [LifeLogEnding.ECHO]: the echo went out from the outbox already. [LifeLogEnding.CLOSE]: no echo,
@@ -872,7 +878,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                 else -> "LifeLog attempt ended: its ${OVERALL_TIMEOUT_MS / 1000} s ran out ($blocks blocks confirmed before)"
             },
         )
-        if (blocks > 0 && checksumFailed(notifications, announced)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
+        if (blocks > 0 && checksumFailed(notifications, announced, blocks)) return AttemptOutcome(StepCounterData.unavailable(), restart = false)
         val kept = if (blocks == 0) null else decodeConfirmed(transfer, notifications, announced)
         if (kept == null) return AttemptOutcome(StepCounterData.unavailable(), restart = true, damaged = damaged, stop = damaged?.let { "a damaged block before any was confirmed" })
         WatchDataTap.lifeLog(link.watchInfo.name, link.key, notifications, announced, transfer.watchCondition, kept, transfer.watchConditionAt)
@@ -906,14 +912,15 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     }
 
     /**
-     * True (logged, [lastError] set) when a chunk's checksum does not match: nothing of the read is decoded or kept, and
-     * the read fails like any other.
+     * True (logged, [lastError] set) when a chunk's checksum does not match: the caller gets nothing and the read fails like
+     * any other. The [confirmed] blocks, each checked before its confirm, are kept ([keepConfirmed]).
      */
-    private fun checksumFailed(notifications: List<ByteArray>, announced: Map<Int, Int>): Boolean {
+    private fun checksumFailed(notifications: List<ByteArray>, announced: Map<Int, Int>, confirmed: Int): Boolean {
         val reason = H5600HealthDecoder.checksumFailure(notifications, announced) ?: return false
-        Timber.w("H5600: %s; nothing of this read is kept", reason)
-        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read failed: $reason; nothing of this read is kept")
-        lastError = "The LifeLog read failed: $reason. Nothing of it was kept."
+        val kept = if (confirmed > 0 && LifeLogKept.keeper != null) "its $confirmed confirmed blocks are kept" else "nothing of this read is kept"
+        Timber.w("H5600: %s; %s", reason, kept)
+        org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog read failed: $reason; $kept")
+        lastError = "The LifeLog read failed: $reason. ${kept.replaceFirstChar { it.uppercase() }}."
         return true
     }
 
@@ -1195,6 +1202,14 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             val first = transfer.confirmed.isEmpty()
             keeper.confirmed(keptFor(), transfer.read, if (first) LifeLogKept.start(transfer.zone, transfer.stepGoal, transfer.watchCondition) + block else block)
         }.onFailure { Timber.w(it, "H5600: the block could not be kept outside memory") }
+    }
+
+    /** Tells the app's [LifeLogKeeper] that the watch's END was answered: nothing of this read comes again. */
+    private fun keepEnd(transfer: Transfer) {
+        transfer.ended = true
+        if (synchronized(lock) { transfer.confirmed.isEmpty() }) return
+        runCatching { LifeLogKept.keeper?.confirmed(keptFor(), transfer.read, LifeLogKept.end()) }
+            .onFailure { Timber.w(it, "H5600: the end of the read could not be kept outside memory") }
     }
 
     /**

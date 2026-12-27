@@ -35,10 +35,10 @@ import org.junit.rules.Timeout
 
 /** Made-up LifeLog blocks. */
 private object Blocks {
-    fun header(steps: Int, minute: Int = 0): ByteArray {
+    fun header(steps: Int, minute: Int = 0, day: Int = 27): ByteArray {
         val h = ByteArray(20)
         h[1] = 0x0F
-        h[5] = 26; h[6] = 11; h[7] = 27; h[8] = 12; h[9] = minute.toByte()
+        h[5] = 26; h[6] = 11; h[7] = day.toByte(); h[8] = 12; h[9] = minute.toByte()
         h[14] = (steps and 0xFF).toByte(); h[15] = (steps shr 8).toByte()
         return h
     }
@@ -55,10 +55,10 @@ private object Blocks {
         it[0] = 0x26; it[1] = 0x11; it[2] = 0x26; it[3] = 0; it[30] = 80; it[48] = 22; it[49] = 30; it[50] = 5; it[51] = 30
     })
 
-    fun stages(): ByteArray = frame(0x53, ByteBuffer.allocate(2016).order(ByteOrder.LITTLE_ENDIAN).also { b ->
+    fun stages(deepAfterHours: Int = 1): ByteArray = frame(0x53, ByteBuffer.allocate(2016).order(ByteOrder.LITTLE_ENDIAN).also { b ->
         byteArrayOf(0x26, 0x11, 0x26, 0x22, 0x30, 0).forEach { b.put(it) }
         for (i in 0 until 250) {
-            b.putInt(8 + i * 8, if (i < 2) i * 3600 else -2)
+            b.putInt(8 + i * 8, if (i < 2) i * 3600 * deepAfterHours else -2)
             b.putInt(12 + i * 8, if (i == 0) -5 else -6)
         }
     }.array())
@@ -247,13 +247,17 @@ class LifeLogKeptTest {
         val watch = on(ForgettingWatch(blocks, confirmed))
         keeper.onBlock = { watch.log += "kept" }
         val data = withTimeout(30_000) { H5600HealthIO.request() }
-        assertEquals(listOf("kept", "confirm 00", "kept", "confirm 50", "kept", "confirm 51", "kept", "confirm 52"), watch.log)
+        assertEquals("the last one: its END", listOf("kept", "confirm 00", "kept", "confirm 50", "kept", "confirm 51", "kept", "confirm 52", "kept"), watch.log)
         val records = keeper.records.getValue(data.keptAs!!)
         val again = LifeLogKept.decode(records)!!
         assertEquals(data.h5600, again.h5600)
         assertEquals(data.hourlyByHour, again.hourlyByHour)
-        // A process that ended while it wrote the last record: the blocks before it.
-        val torn = LifeLogKept.decode(records.copyOf(records.size - 3))!!
+        assertFalse("it came to its end", again.stoppedEarly)
+        val open = records.copyOf(records.size - LifeLogKept.end().size)
+        assertTrue(LifeLogKept.decode(open)!!.stoppedEarly)
+        assertNull("records of another form", LifeLogKept.decode(records.copyOf().also { it[5]++ }))
+        // A process that ended while it wrote the last block: the blocks before it.
+        val torn = LifeLogKept.decode(open.copyOf(open.size - 3))!!
         assertEquals(60, steps(torn))
         assertTrue(torn.h5600!!.heartRateSlots.isEmpty())
         assertNull("no header, no read", LifeLogKept.decode(records.copyOf(20)))
@@ -302,6 +306,21 @@ class LifeLogKeptTest {
         assertEquals(whole, sleep)
         assertEquals(listOf("light", "deep"), sleep.stagesByNight.getValue(LocalDate.of(2026, 11, 27)).map { it.stage })
         assertEquals(LocalDateTime.of(2026, 11, 26, 22, 30), sleep.stagesStart)
+    }
+
+    /** Stages of another night, or that may be: the night stays without. */
+    @Test fun aNightNeverGetsTheStagesOfAnother() {
+        val night = decode(Blocks.header(20), Blocks.night(), tags = listOf(0x5A))
+        fun stagesFrom(vararg earlier: StepCounterData) =
+            H5600HealthDecoder.joined(night, earlier.map { it.raw!! }, ZoneOffset.UTC).h5600!!.sleep!!.stagesByNight
+        val stages = decode(Blocks.header(10), Blocks.stages(), tags = listOf(0x53))
+        val steps = decode(Blocks.header(15), Blocks.slots(0x50, 5), tags = listOf(0x50))
+        assertEquals("a read without sleep between them", 1, stagesFrom(stages, steps).size)
+        assertTrue("longer than the night", stagesFrom(decode(Blocks.header(10), Blocks.stages(8), tags = listOf(0x53))).isEmpty())
+        assertTrue("two days old", stagesFrom(decode(Blocks.header(10, day = 25), Blocks.stages(), tags = listOf(0x53))).isEmpty())
+        assertTrue("they had their night", stagesFrom(decode(Blocks.header(10), Blocks.stages(), Blocks.night(), tags = listOf(0x53, 0x5A))).isEmpty())
+        val other = decode(Blocks.header(15), Blocks.stages(8), tags = listOf(0x53))
+        assertTrue("only the newest", stagesFrom(stages, other).isEmpty())
     }
 
     /** One section that cannot be decoded costs that section only. */

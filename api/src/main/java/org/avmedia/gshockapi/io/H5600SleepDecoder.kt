@@ -70,6 +70,31 @@ object H5600SleepDecoder {
         )
     }
 
+    /**
+     * Whether the timelines of [stageBody], read at another time than the nights of [nightBody], can be theirs: one per
+     * night, and each ends within its night's time in bed.
+     */
+    internal fun fits(
+        stageBody: ByteArray,
+        nightBody: ByteArray,
+    ): Boolean {
+        val nights = records(nightBody, NIGHT_RECORD_BYTES)
+        val timelines = records(stageBody, STAGE_RECORD_BYTES)
+        if (nights.size != timelines.size) return false
+        var some = false
+        for ((record, timeline) in nights.zip(timelines)) {
+            val (night, start) = night(record, ZoneOffset.UTC) ?: (null to null)
+            // Any start tells whether the record holds a timeline at all; one without is laid on no night.
+            val last = timeline(timeline, start ?: LocalDate.EPOCH.atStartOfDay(), ZoneOffset.UTC)?.second?.last()?.time ?: continue
+            val inBed = night?.inBedMinutes
+            if (start == null || inBed == null) return false
+            // The night's times are whole minutes.
+            if (last > start.plusMinutes(inBed + 1L)) return false
+            some = true
+        }
+        return some
+    }
+
     private fun records(
         body: ByteArray?,
         size: Int,

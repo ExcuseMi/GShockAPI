@@ -90,6 +90,7 @@ object H5600HealthDecoder {
     private const val TAG_HEART_RATE = 0x52
     private const val TAG_CURRENT_STATS = 0x65
     private const val TAG_SLEEP_STAGES = 0x53
+    private const val STAGES_MAX_HOURS = 24L
     private const val TAG_STAIRS = 0x57
     private const val TAG_BREATHING = 0x58
     private const val TAG_SPO2 = 0x59
@@ -171,28 +172,26 @@ object H5600HealthDecoder {
     }
 
     /**
-     * A read [data] put together with the [earlier] ones of the same watch that stopped early (their
-     * [StepCounterData.raw]). A block whose confirm did not reach the watch is sent again: its step and energy slots
-     * already in an earlier read (the same time and value) are left out, so they count once. The stages of a night
-     * ([TAG_SLEEP_STAGES]) that came before its times ([TAG_NIGHT]) are laid on it. [data] itself when there is nothing
-     * to do.
+     * A read [data] put together with others of the same watch that stopped early (their [StepCounterData.raw]):
+     * [earlier] ones, oldest first, and [later] ones, when [data] is stored after them. A block whose confirm did not
+     * reach the watch is sent again: its step and energy slots already in another read (the same time and value) are left
+     * out, so they count once. The stages of a night ([TAG_SLEEP_STAGES]) that came in an earlier read than its times
+     * ([TAG_NIGHT]) are laid on it ([stagesBefore]). [data] itself when there is nothing to do.
      */
     fun joined(
         data: StepCounterData,
         earlier: List<ByteArray>,
         zone: ZoneId = ZoneId.systemDefault(),
+        later: List<ByteArray> = emptyList(),
     ): StepCounterData {
         val stream = data.raw ?: return data
-        val before = earlier.mapNotNull { s -> framesOf(s)?.let { s to it } }
+        fun read(all: List<ByteArray>) = all.mapNotNull { s -> framesOf(s)?.let { s to it } }
+        val before = read(earlier)
+        val others = before + read(later)
         val frames = framesOf(stream) ?: return data
-        if (before.isEmpty()) return data
-        fun slots(tag: Int) = before.flatMap { (s, f) -> slotsByTime(s, f, tag) }.toSet()
-        val stages =
-            if (TAG_NIGHT !in frames || TAG_SLEEP_STAGES in frames) null
-            else before.mapNotNull { (s, f) -> frameBody(s, locateFrames(s, f), TAG_SLEEP_STAGES) }.lastOrNull { b ->
-                // Record i of the stages belongs to record i of the nights: only as many as there are nights.
-                b.size / H5600SleepDecoder.STAGE_RECORD_BYTES * H5600SleepDecoder.NIGHT_RECORD_BYTES == frames.getValue(TAG_NIGHT) - FRAME_HEADER_SIZE
-            }
+        if (others.isEmpty()) return data
+        fun slots(tag: Int) = others.flatMap { (s, f) -> slotsByTime(s, f, tag) }.toSet()
+        val stages = stagesBefore(stream, frames, before)
         val again = runCatching {
             decodeStream(stream, frames, zone, had = mapOf(TAG_STEPS to slots(TAG_STEPS), TAG_ENERGY to slots(TAG_ENERGY)), stages = stages)
         }.getOrNull() ?: return data
@@ -204,6 +203,25 @@ object H5600HealthDecoder {
                 sleep = if (stages == null) data.h5600.sleep else health.sleep,
             ),
         )
+    }
+
+    /**
+     * The stages for the nights of [stream], which has none itself: those of the newest read [before] it that brought sleep
+     * at all, when it had no nights of its own to go with them, is at most [STAGES_MAX_HOURS] older and they fit the
+     * nights ([H5600SleepDecoder.fits]). Null: none, a night without its stages is better than with another night's.
+     */
+    private fun stagesBefore(
+        stream: ByteArray,
+        frames: Map<Int, Int>,
+        before: List<Pair<ByteArray, Map<Int, Int>>>,
+    ): ByteArray? {
+        if (TAG_NIGHT !in frames || TAG_SLEEP_STAGES in frames) return null
+        val (old, had) = before.lastOrNull { (_, f) -> TAG_SLEEP_STAGES in f || TAG_NIGHT in f } ?: return null
+        if (TAG_NIGHT in had) return null
+        val apart = java.time.Duration.between(utcOf(old) ?: return null, utcOf(stream) ?: return null).abs()
+        if (apart > java.time.Duration.ofHours(STAGES_MAX_HOURS)) return null
+        val nights = frameBody(stream, locateFrames(stream, frames), TAG_NIGHT) ?: return null
+        return frameBody(old, locateFrames(old, had), TAG_SLEEP_STAGES)?.takeIf { H5600SleepDecoder.fits(it, nights) }
     }
 
     /** The frames of a decoded [stream] by type, with their lengths as announced (each frame starts with both); null when they do not fill it. */
