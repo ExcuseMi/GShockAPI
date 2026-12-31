@@ -173,10 +173,10 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
         /**
          * How an attempt without END ends. [LifeLogEnding.ECHO]: nothing is sent (as up to 0.1.208; the retry on the same
          * link recovered). [LifeLogEnding.CLOSE]: nothing while another attempt follows, the abort and the close sequence
-         * after the last one.
+         * after the last one. [LifeLogEnding.CLOSE_AND_OFF]: as ECHO, so a failed read leaves the link as it always did.
          */
         fun failedAttemptEnd(ending: LifeLogEnding, retryFollows: Boolean): FailedAttemptEnd =
-            if (ending == LifeLogEnding.ECHO || retryFollows) FailedAttemptEnd.NOTHING else FailedAttemptEnd.ABORT_AND_CLOSE
+            if (ending != LifeLogEnding.CLOSE || retryFollows) FailedAttemptEnd.NOTHING else FailedAttemptEnd.ABORT_AND_CLOSE
 
         /** The block ack on convoy: `07` and 14 zero bytes. */
         fun blockAck(afterWritten: Boolean = false) = H5600Write(H5600Channel.CONVOY, ACK_BLOCK.copyOf(), afterWritten = afterWritten)

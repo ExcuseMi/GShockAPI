@@ -69,6 +69,11 @@ object TransferEndLink {
     /** A read after [LifeLogEnding.CLOSE_AND_OFF] on the same link got nothing: ECHO for the rest of this process. */
     @Volatile internal var closeGivenUp = false
 
+    /** Forgets that the full close was given up: the next transfer tries it again. */
+    fun tryCloseAgain() {
+        closeGivenUp = false
+    }
+
     /** The ending of a transfer that starts now. */
     fun endingNow(): LifeLogEnding {
         val asked = runCatching { ending() }.getOrElse { H5600LifeLogSync.ENDING }

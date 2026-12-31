@@ -27,6 +27,7 @@ class H5600LifeLogSyncTest {
     }
 
     @Test fun aFailedAttemptSendsNothingWithTheEchoEndingAndAbortsOnlyAtTheLastWithTheCloseEnding() {
+        assertEquals("as ECHO", FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.CLOSE_AND_OFF, retryFollows = false))
         assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.ECHO, retryFollows = true))
         assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.ECHO, retryFollows = false))
         assertEquals(FailedAttemptEnd.NOTHING, H5600LifeLogSync.failedAttemptEnd(LifeLogEnding.CLOSE, retryFollows = true))

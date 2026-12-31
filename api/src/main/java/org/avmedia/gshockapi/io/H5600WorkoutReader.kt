@@ -297,9 +297,10 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         return when (val out = link.transfer("workout read", JOB_DEADLINE_MS, quiet = true) {
             link.transferChannels.open("workout read")
             val own = JobWorkoutLink(this)
-            transfer(script ?: own).run().also {
+            val run = transfer(script ?: own)
+            run.run().also {
                 // Its close sequence ran in the transfer; a read that failed leaves the channels on.
-                if (it.error == null && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
+                if (it.error == null && run.closeAnswered && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
                     own.written()
                     link.transferChannels.close("workout read")
                 }

@@ -436,13 +436,17 @@ class WorkoutTransfer(
             got
         }.also { log("Workout read: $step rx " + (it?.let { b -> "bulk ${hex(b)}" } ?: "nothing in ${replyTimeoutMs / 1000} s")) }
 
+    /** The watch answered both frames of the close sequence. */
+    var closeAnswered = false
+        private set
+
     /** Step 8. Before step 3 nothing was set, so an abort then only sends `03 1C` (with the close sequence after a refusal). */
     private suspend fun finish(abort: Boolean) {
         if (paramsSent || closeSequence) {
             bulk(STEP_8, ByteArray(10).also { it[0] = 4 })
-            awaitBulk(STEP_8, KIND_PARAMS)
+            val query = awaitBulk(STEP_8, KIND_PARAMS)
             bulk(STEP_8, TransferEndLink.frame("workout transfer", onAsked = onIdleAsked))
-            awaitBulk(STEP_8, KIND_PARAMS)
+            closeAnswered = awaitBulk(STEP_8, KIND_PARAMS) != null && query != null
         }
         close(abort)
     }

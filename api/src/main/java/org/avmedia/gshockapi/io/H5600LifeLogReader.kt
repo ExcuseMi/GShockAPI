@@ -436,18 +436,23 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             // The short connection interval for the read, held until it ended ([org.avmedia.gshockapi.link.LinkSpeedHold]).
             // One job on the link, after the quiet that follows a command or a transfer (no START in the middle of a time
             // exchange); one transfer at a time. The short interval is asked again when the transfer really starts.
+            var finished: StepCounterData? = null
             val out = link.fast.hold(org.avmedia.gshockapi.link.LinkSpeedHold.LIFELOG_READ) {
                 link.transfer("LifeLog read", JOB_DEADLINE_MS, quiet = true) {
                     link.speed.ask("LifeLog transfer")
                     val closedBefore = link.transferChannels.closedOnThisLink
                     link.transferChannels.open("LifeLog read")
                     val data = runAttempts(peek, this, handoff)
-                    if (closedBefore && gotNothing) nothingAfterClose() else data
+                    if (closedBefore && gotNothing) return@transfer nothingAfterClose()
+                    // The data is in: a link that drops during this last step does not take it back.
+                    finished = data
+                    if (closeAnswered) link.transferChannels.close("LifeLog read")
+                    data
                 }.await()
             }
             return when (out) {
                 is JobOutcome.Done -> out.value.also { given = it }
-                is JobOutcome.Failed -> {
+                is JobOutcome.Failed -> finished?.also { given = it } ?: run {
                     lastError =
                         if (out.reason == FailReason.DISCONNECTED) "The watch disconnected during the LifeLog read. It is read again at the next connection."
                         else "The LifeLog read ended: ${out.detail}"
@@ -511,6 +516,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
     private suspend fun runAttempts(peek: Boolean, job: JobScope, handoff: Handoff): StepCounterData {
         lastReadDone = false
         gotNothing = false
+        closeAnswered = false
         for (attempt in 1..MAX_TRANSFER_ATTEMPTS) {
             _status.value =
                 if (attempt == 1) {
@@ -680,7 +686,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
                     watchCondition = transfer.watchCondition,
                 )?.copy(keptAs = transfer.read)?.also { handoff.offer(it) }
             if (decoded == null) {
-                gotNothing = snapshot.first.isEmpty()
+                gotNothing = snapshot.second.isEmpty()
                 val stream = H5600HealthDecoder.lifeLogStream(snapshot.first, snapshot.second)
                 Timber.w("H5600: no LifeLog header in ${stream.size} stream bytes; first bytes ${hex(stream, 20)}")
                 org.avmedia.gshockapi.log.LibraryLog.log(org.avmedia.gshockapi.log.LibraryLog.Source.Health, "LifeLog read: no LifeLog header in ${stream.size} stream bytes; first bytes ${hex(stream, 20)}")
@@ -769,7 +775,7 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
         val tookMs = System.currentTimeMillis() - started
         if (failed == null) {
             org.avmedia.gshockapi.casio.ConnectionKeepAlive.log("LifeLog end: close sequence ok in $tookMs ms")
-            channelsOff(transfer)
+            closeAnswered = transfer.sync.ending == LifeLogEnding.CLOSE_AND_OFF
             return
         }
         if (transfer.lost) {
@@ -795,12 +801,6 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
             if (failed == null) "LifeLog end: aborted ($why), close sequence ok in $tookMs ms"
             else "LifeLog end: aborted ($why), close sequence fallback after $tookMs ms ($failed)",
         )
-        if (failed == null) channelsOff(transfer)
-    }
-
-    /** The last step of [LifeLogEnding.CLOSE_AND_OFF]; its data is in already, so a failure is only logged. */
-    private suspend fun channelsOff(transfer: Transfer) {
-        if (transfer.sync.ending == LifeLogEnding.CLOSE_AND_OFF && !transfer.lost) link.transferChannels.close("LifeLog read")
     }
 
     /**
@@ -910,6 +910,9 @@ class H5600LifeLogReader internal constructor(private val link: WatchLink, priva
 
     /** The running request ended without one byte of data though the link stayed up (not ready, or every attempt silent). */
     @Volatile private var gotNothing = false
+
+    /** END came and the watch answered the close sequence of [LifeLogEnding.CLOSE_AND_OFF]: the channels go off after the read. */
+    @Volatile private var closeAnswered = false
 
     /**
      * Nothing came on a link whose last transfer was closed with its channels off. The watch no longer ends such a link by

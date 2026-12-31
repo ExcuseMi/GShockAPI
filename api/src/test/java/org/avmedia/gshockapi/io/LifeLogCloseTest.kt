@@ -41,6 +41,11 @@ private class ClosingWatch(
     private val preparing: Boolean = false,
     /** With its channels off nothing it sends arrives, as on a real link. */
     private val silentAfterClose: Boolean = false,
+    /** After a full close it answers the handshake but announces no block; [endOnly]: END at once instead of silence. */
+    private val emptyAfterClose: Boolean = false,
+    private val endOnly: Boolean = false,
+    /** Called as the first channel goes off. */
+    private val onOff: suspend () -> Unit = {},
 ) : org.avmedia.gshockapi.link.LinkGatt {
     private val on = java.util.concurrent.ConcurrentHashMap.newKeySet<java.util.UUID>().apply {
         add(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
@@ -60,6 +65,7 @@ private class ClosingWatch(
         writes += "OFF " + name(characteristic)
         on -= characteristic
         closed = true
+        onOff()
         return true
     }
 
@@ -114,7 +120,9 @@ private class ClosingWatch(
                 status(if (f[0] == 0x28) listOf(0x28, 0x06, 0x18, 0, 0, 0xFA, 0, 0, 0, 0) else listOf(f[0], 0x40, 0x1F) + List(17) { 0 })
             }
             WatchChannel.DATA_REQUEST -> when {
-                f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF -> if (sixSeen >= 2) announce(0)
+                f[0] == 0x00 && f[1] == 0x2E && f[2] == 0xFF -> if (sixSeen >= 2) {
+                    if (!emptyAfterClose || !closed) announce(0) else if (endOnly) later { drsp(0x04, 0x2E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF) }
+                }
                 f[0] == 0x00 && f[1] == 0x2E -> later {
                     // 19 data bytes and their CRC-16/KERMIT, low byte first.
                     val crc = WorkoutCodec.crc16Kermit(ByteArray(19) { 0xAA.toByte() })
@@ -402,11 +410,36 @@ class LifeLogCloseTest {
         }
     }
 
-    @Test fun aFirstReadThatFailsIsNotTakenAsTheClosesFault() {
+    @Test fun aFailedReadLeavesTheChannelsOnAndTheNextFailureIsNotTheClosesFault() {
         reader.stallMs = 300
         val watch = ClosingWatch(stall = true).also(::fullClose)
-        assertNull(read(watch).atNextLink)
+        repeat(2) {
+            assertNull(read(watch).atNextLink)
+            watch.again()
+        }
+        assertFalse(WatchLink.link.transferChannels.off)
         assertFalse(TransferEndLink.closeGivenUp)
+    }
+
+    @Test fun aHandshakeWithoutDataAfterAFullCloseIsForTheNextLink() {
+        reader.stallMs = 300
+        for (endOnly in listOf(false, true)) {
+            TransferEndLink.tryCloseAgain()
+            val watch = ClosingWatch(emptyAfterClose = true, endOnly = endOnly).also(::fullClose)
+            assertNull(read(watch).atNextLink)
+            watch.again()
+            assertEquals("END at once: $endOnly", org.avmedia.gshockapi.model.StepCounterData.NEXT_LINK_CLOSED, read(watch).atNextLink)
+        }
+    }
+
+    @Test fun aLinkThatEndsWhileTheChannelsGoOffKeepsTheReadsData() {
+        lateinit var plain: org.avmedia.gshockapi.model.StepCounterData
+        ClosingWatch().also(::fullClose).let { plain = read(it) }
+        val watch = ClosingWatch(onOff = { WatchLink.link.jobs.endAll("dropped"); delay(5_000) }).also(::fullClose)
+        val data = read(watch)
+        assertEquals(plain.raw?.toList(), data.raw?.toList())
+        assertEquals(plain.stoppedEarly, data.stoppedEarly)
+        assertTrue(reader.lastReadDone)
     }
 
     @Test fun aWatchThatDoesNotAnswerTheCloseKeepsItsChannels() {

@@ -160,7 +160,10 @@ class WatchLink internal constructor(
         }
         if (idle.askedSince(burst.startedMs + burst.durationMs)) return
         // The transfer was closed with its own ask; a write on convoy now would open it again.
-        if (transferChannels.off) return
+        if (transferChannels.off) {
+            ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: the last transfer was closed")
+            return
+        }
         if (LinkSpeedHold.LIFELOG_READ in works && !transfers.lifeLog.lastReadDone) {
             ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: its LifeLog read did not end with END")
             return
