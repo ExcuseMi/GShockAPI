@@ -169,6 +169,12 @@ class WatchApi internal constructor(private val link: WatchLink) {
             return ConnectionSetupState(setup.lastKind, setup.isAutomaticConnect(), setup.isRunning(), setup.watchSetupDone, setup.isEnded())
         }
 
+    /**
+     * True once the setup of the current connection is over, on every kind of connection (`47 01`, or its last step on a
+     * kind without it); false while it runs, waits for a busy watch, or there is no link.
+     */
+    val setupOver: Boolean get() = link.connection.setup.isOver()
+
     /** Waits up to [timeoutMs] in all for this watch's setup to be done (the library's steps idle, the watch's `47 01` in); false when it was not. */
     suspend fun awaitSetup(timeoutMs: Long = link.connection.setup.watchSetupWaitMs): Boolean =
         withTimeoutOrNull(timeoutMs) { link.connection.setup.awaitWatchSetup(timeoutMs) } ?: false
@@ -460,7 +466,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
-        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).awaitOrDrop()
+        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id), urgent = id in urgentIds).awaitOrDrop()
 
     /**
      * Sends [notification] again under its own id (not 0): its delete frame, then the notification, as one unit
@@ -476,18 +482,56 @@ class WatchApi internal constructor(private val link: WatchLink) {
         return outcomes.firstOrNull { it != NotificationSender.Outcome.SENT } ?: outcomes.last()
     }
 
+    /**
+     * Runs [block] with this watch's line of notifications for itself: what it sends goes out with no other notification
+     * between but a call or a buzz sent as one, any other sent meanwhile goes out after it ([org.avmedia.gshockapi.casio.LinkNotificationSender.turn]). For the
+     * messages put back in the watch's list after a new link. [block] sends only through its [NotificationTurn].
+     */
+    suspend fun <T> notificationTurn(block: suspend (NotificationTurn) -> T): T {
+        val sender = link.notifications.sender
+        sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS
+        fun frame(b: ByteArray) = AppNotificationIOFunctional.xorEncodeBuffer(b, 0xFF)
+        return sender.turn { turn ->
+            block(object : NotificationTurn {
+                override suspend fun put(notification: AppNotification, deleteFirst: Boolean): NotificationSender.Outcome {
+                    val text = frame(AppNotificationIOFunctional.encodeNotificationPacket(notification))
+                    return if (deleteFirst) turn.send(frame(AppNotificationIOFunctional.encodeDeletePacket(notification.id)), text) else turn.send(text)
+                }
+
+                override fun isLong(notification: AppNotification) =
+                    AppNotificationIOFunctional.encodeNotificationPacket(notification).size > link.notifications.gate.chunkSize()
+
+                override suspend fun markRead(notification: AppNotification): NotificationSender.Outcome =
+                    turn.send(frame(AppNotificationIOFunctional.encodeReadPacket(notification)))
+            })
+        }
+    }
+
     /** The awaited outcome; a caller that stops waiting drops the text when it did not go out yet. */
     private suspend fun <T> Deferred<T>.awaitOrDrop(): T =
         try { await() } catch (e: kotlinx.coroutines.CancellationException) { cancel(); throw e }
 
     private fun queueAppNotification(notification: AppNotification): Deferred<NotificationSender.Outcome> =
-        queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(NotificationIds.assign(notification)))
+        NotificationIds.assign(notification).let { n ->
+            val urgent = n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL || n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL_URGENT
+            // Remembered before it waits: a delete right behind it takes the same line.
+            if (urgent) urgentIds[n.id] = Unit
+            queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(n), urgent)
+        }
 
-    private fun queueFrame(encoded: ByteArray): Deferred<NotificationSender.Outcome> {
+    /**
+     * The ids that went out as a call (calls, and the buzzes sent as one): these and their deletes wait for no other
+     * notification ([org.avmedia.gshockapi.casio.LinkNotificationSender.send]). The newest [URGENT_IDS] of them.
+     */
+    private val urgentIds: MutableMap<Int, Unit> = java.util.Collections.synchronizedMap(object : LinkedHashMap<Int, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Unit>?) = size > URGENT_IDS
+    })
+
+    private fun queueFrame(encoded: ByteArray, urgent: Boolean = false): Deferred<NotificationSender.Outcome> {
         val encrypted = AppNotificationIOFunctional.xorEncodeBuffer(encoded, 0xFF)
         val sender = link.notifications.sender
         sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS
-        return sender.send(encrypted)
+        return sender.send(encrypted, urgent)
     }
 
     /** True when this watch shows phone notifications (its model has them and, once known, the characteristic is there). */
@@ -511,6 +555,8 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
         /** An H5600 needs 2 s between two texts, the other models 0.5 s. */
         const val H5600_TEXT_SPACING_MS = 2_000L
+
+        private const val URGENT_IDS = 50
         const val TEXT_SPACING_MS = 500L
     }
 }

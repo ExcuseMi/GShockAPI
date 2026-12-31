@@ -27,6 +27,8 @@ class HeldSetupTest {
     private val links = testLinks()
 
     @After fun tearDown() {
+        // Ends each link's setup hold: its 60 s backstop wrote into the shared log of a later test.
+        links.all().forEach { it.onGattLost() }
         WatchQuiet.busy = { false }
         WatchQuiet.setupHeld = { WatchQuiet.busy(it) }
         WatchQuiet.verdict = { _, f, _ -> org.avmedia.gshockapi.io.WatchCondition.noChange(f) == true }
@@ -251,6 +253,82 @@ class HeldSetupTest {
         watchSends(link2, "0x28 05 20 00 00 FA 00 00 04 00")
         Thread.sleep(600)
         assertEquals(1, gatt2.writes().count { it == "w 28" })
+    }
+
+    /** A watch whose 0x28 keeps b8 bit 04 set until its read number [clearAt], answering the setup's reads. */
+    private fun busyWatch(link: WatchLink, gatt: FakeGatt, clearAt: Int = Int.MAX_VALUE, asks: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()) = answering(link, gatt) { _, f ->
+        when {
+            f.size != 1 -> null
+            f[0] == 0x28.toByte() -> "0x28 05 20 00 00 FA 00 00 %02X 00".format(if (asks.incrementAndGet() >= clearAt) 0 else 4)
+            f[0] == 0x23.toByte() -> "0x23 43 41 53 49 4F"
+            f[0] == 0x26.toByte() -> "0x26 00 00"
+            f[0] == 0x20.toByte() -> "0x20 23 07"
+            f[0] == 0x39.toByte() -> "0x39 00"
+            else -> null
+        }
+    }
+
+    /**
+     * The watch ends a link of kind 14 whose setup does not come (44 to 45 s): past the limit the setup runs with the
+     * bit still set, in its usual order, its last write the 39 05 that leaves the time alone; no time goes.
+     */
+    @Test fun aHeldSetupOfALinkTheWatchMadeStartsAtTheLimit(): Unit = runBlocking {
+        WatchQuiet.busy = { it == "H20" }
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H20", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.heldLimitMs = 1_000L
+        busyWatch(link, gatt)
+        setup.reset()
+        link.dispatcher.onReceived(kind(14).removePrefix("0x"))
+        waitUntil("0x28 read once more halfway") { gatt.writes().count { it == "w 28" } == 2 }
+        assertTrue("held until the limit", setup.isHeld())
+        assertTrue("only 0x28 before it", gatt.writes().none { it.startsWith("w 23") || it.startsWith("w 39") })
+        waitUntil("39 05 written") { "w 39 05" in gatt.writes() }
+        assertFalse(setup.isHeld())
+        val after = gatt.writes().dropWhile { it != "w 23" }
+        assertEquals(listOf("w 23", "w 23 43 41 53 49 4F", "w 26", "w 28", "w 20", "w 28", "w 39", "w 39 05"), after)
+    }
+
+    /** The screen closed: the read halfway finds the bit clear and starts the setup, once. */
+    @Test fun theReadHalfwayStartsAHeldSetupWhoseScreenClosed(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H21", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        setup.heldLimitMs = 1_000L
+        busyWatch(link, gatt, clearAt = 2)
+        TestLog.clear()
+        setup.reset()
+        link.dispatcher.onReceived(kind(14).removePrefix("0x"))
+        waitUntil("39 03 written") { "w 39 03" in gatt.writes() }
+        Thread.sleep(1_200)
+        assertEquals("one setup", 1, gatt.writes().count { it == "w 23" })
+        assertFalse(TestLog.recentEvents().any { it.contains("still set 1 s after the link came") })
+    }
+
+    /** A link the phone made (kind 0) has shown no such end: its setup writes wait on. A link that ended starts nothing. */
+    @Test fun theLimitIsForLinksTheWatchMadeAndEndsWithTheLink(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H22", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        link.connection.setup.heldLimitMs = 200L
+        busyWatch(link, gatt)
+        link.connection.setup.reset()
+        link.dispatcher.onReceived(kind(0).removePrefix("0x"))
+        waitUntil("held") { "w 28" in gatt.writes() }
+        Thread.sleep(500)
+        assertTrue(link.connection.setup.isHeld())
+        assertFalse("w 11" in gatt.writes())
+
+        val gatt2 = FakeGatt()
+        val gone = readyLink(links, "H23", gatt2).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        gone.connection.setup.heldLimitMs = 400L
+        busyWatch(gone, gatt2)
+        gone.connection.setup.reset()
+        gone.dispatcher.onReceived(kind(14).removePrefix("0x"))
+        waitUntil("held") { "w 28" in gatt2.writes() }
+        gone.connection.setup.onLinkLost()
+        Thread.sleep(700)
+        assertFalse("w 23" in gatt2.writes())
     }
 
     /** The first 0x28 answer and the fallback timer: the setup starts once, and the timer is cancelled by the answer. */

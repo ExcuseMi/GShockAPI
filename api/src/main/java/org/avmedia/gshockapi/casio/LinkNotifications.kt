@@ -120,13 +120,20 @@ class LinkNotificationSender internal constructor(
      * its turn comes. A text cancelled meanwhile (a phone call that ended) went out late on that link; it ends here with
      * a CancellationException, nothing written.
      */
-    private val firstWriter: suspend (ByteArray, () -> Boolean) -> Boolean = { chunk, wanted ->
+    private val firstWriter: suspend (ByteArray, () -> Boolean, Boolean) -> Boolean? = { chunk, wanted, urgent ->
         val gone = { CancellationException("its sender stopped waiting") }
-        when (val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt()) { if (wanted()) chunk else throw gone() }.await()) {
+        // The link ended before its turn and this is the next one: its setup comes first.
+        var early = false
+        val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt()) {
+            if (!wanted()) throw gone()
+            if (!urgent && setupPending()) { early = true; error("the connection setup is not over") }
+            chunk
+        }.await()
+        when (out) {
             is JobOutcome.Done -> out.value.ok
             is JobOutcome.Failed -> {
                 if (!wanted()) throw gone()
-                false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
+                if (early) null else false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
             }
         }
     }
@@ -136,6 +143,25 @@ class LinkNotificationSender internal constructor(
             is JobOutcome.Done -> out.value.ok
             is JobOutcome.Failed -> false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
         }
+
+    /**
+     * Whether an ordinary text must still wait for this link's connection setup. An H5600 only: until its setup is over
+     * ([ConnectionSetup.isOver]), at most [setupLimitMs] after the link came (a setup that waits for a busy watch on a link
+     * the phone made has no end of its own). True too while there is no link: it goes out after the next one's setup.
+     */
+    @Volatile var setupPending: () -> Boolean = {
+        link.watchInfo.info.protocol === org.avmedia.gshockapi.protocols.H5600Protocol && !link.connection.setup.isOver() &&
+            !(link.state.value == org.avmedia.gshockapi.link.LinkState.READY && link.connection.setup.sinceLinkMs() >= setupLimitMs)
+    }
+
+    /** The longest an ordinary text waits for the setup of a link that is up, counted from that link's start. */
+    @Volatile var setupLimitMs = SETUP_LIMIT_MS
+
+    /** The longest it waits in all, links that end meanwhile included: as long as a write waits for a link. */
+    @Volatile var linkWaitMs = org.avmedia.gshockapi.link.JobSpec.COMMAND_DEADLINE_MS
+
+    /** ", 1234 ms after the link came" for the log of the frames. */
+    private val sinceLink: () -> Long = { link.connection.setup.sinceLinkMs() }
 
     /** How often the link dropped so far ([org.avmedia.gshockapi.link.WatchLink.drops]); a test seam. */
     @Volatile var linkDrops: () -> Int = { link.drops }
@@ -149,7 +175,15 @@ class LinkNotificationSender internal constructor(
     /** How many texts went out since the last call (the link's count, taken when it ends). */
     fun takeSentCount(): Int = sentCount.getAndSet(0)
 
+    /** The line of ordinary texts; a [turn] holds it for all of its texts. */
     private val mutex = Mutex()
+
+    /** The line of urgent texts ([send]): it waits for no turn and no ordinary text in line. */
+    private val urgentLine = Mutex()
+
+    /** Held while one text (or one unit) is written, whichever line it came from: no text goes out inside another. */
+    private val air = Mutex()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun chunks(buffer: ByteArray, size: Int): List<ByteArray> =
@@ -166,13 +200,18 @@ class LinkNotificationSender internal constructor(
      * written, also not on a later link. Once its first chunk is written it goes out whole on that link; when the link
      * drops before its end, a cancelled text is not sent once more.
      */
-    fun send(buffer: ByteArray): Deferred<NotificationSender.Outcome> =
+    fun send(buffer: ByteArray): Deferred<NotificationSender.Outcome> = send(buffer, urgent = false)
+
+    /**
+     * [send]; [urgent]: ahead of every ordinary text that waits, and between two texts of a [turn] (a call, a wake-up
+     * buzz, their delete), and without a wait for the connection setup ([setupPending]). Urgent ones keep their own order. Only a text already being written is waited for.
+     */
+    fun send(buffer: ByteArray, urgent: Boolean): Deferred<NotificationSender.Outcome> =
         scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             val wanted = { isActive }
             val outcome = try {
-                mutex.withLock {
-                    if (!awaitAllowed()) NotificationSender.Outcome.HELD_TOO_LONG
-                    else withContext(NonCancellable) { sendOne(buffer, wanted) }
+                (if (urgent) urgentLine else mutex).withLock {
+                    sendOne(buffer, wanted, urgent)
                 }
             } catch (e: CancellationException) {
                 logDropped(buffer)
@@ -196,18 +235,19 @@ class LinkNotificationSender internal constructor(
             val wanted = { isActive }
             try {
                 mutex.withLock {
-                    if (!awaitAllowed()) {
-                        outcomes += NotificationSender.Outcome.HELD_TOO_LONG
-                        logOutcome(buffers.first(), NotificationSender.Outcome.HELD_TOO_LONG)
-                        return@withLock
-                    }
-                    withContext(NonCancellable) {
-                        for ((i, buffer) in buffers.withIndex()) {
-                            val outcome = if (i == 0) sendOne(buffer, wanted) else writePieces(buffer, wanted, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
+                    val first = sendOne(buffers.first(), wanted, urgent = false) {
+                        outcomes += it
+                        logOutcome(buffers.first(), it)
+                        for (buffer in buffers.drop(1)) {
+                            if (outcomes.last() != NotificationSender.Outcome.SENT) break
+                            val outcome = writePieces(buffer, wanted, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
                             outcomes += outcome
                             logOutcome(buffer, outcome)
-                            if (outcome != NotificationSender.Outcome.SENT) break
                         }
+                    }
+                    if (outcomes.isEmpty()) {
+                        outcomes += first
+                        logOutcome(buffers.first(), first)
                     }
                 }
             } catch (e: CancellationException) {
@@ -217,28 +257,94 @@ class LinkNotificationSender internal constructor(
             outcomes
         }
 
-    /** One text that passed the gate: a link that drops between two chunks sends it once more, whole. */
-    private suspend fun sendOne(buffer: ByteArray, wanted: () -> Boolean): NotificationSender.Outcome {
-        var sent = writePieces(buffer, wanted)
-        if (sent == null) {
-            ConnectionKeepAlive.log("notification text: the link dropped between two chunks, the whole text is sent once more")
-            sent = if (!awaitAllowed()) NotificationSender.Outcome.HELD_TOO_LONG else writePieces(buffer, wanted)
-            if (sent == null) ConnectionKeepAlive.log("notification text: the link dropped again between two chunks")
+    /**
+     * Runs [write] once the watch allows a text, the link's setup is over (not waited for when [urgent]) and no other
+     * text is being written; null: not so within [holdLimitMs] or [linkWaitMs]. Once begun it is not cancelled.
+     */
+    private suspend fun <T : Any> onAir(urgent: Boolean, write: suspend () -> T): T? {
+        while ((urgent || awaitSetup()) && awaitAllowed()) {
+            air.withLock {
+                // The watch may have paused, or its link ended, while the text before it was written.
+                if (gate.allowed() && !busy() && (urgent || !setupPending())) return withContext(NonCancellable) { write() }
+            }
         }
-        return sent ?: NotificationSender.Outcome.WRITE_FAILED
+        return null
+    }
+
+    /** Waits while [setupPending]; false after [linkWaitMs]. Nothing is held but the line: an urgent text goes past it. */
+    private suspend fun awaitSetup(): Boolean {
+        if (!setupPending()) return true
+        val since = System.nanoTime()
+        fun waited() = (System.nanoTime() - since) / 1_000_000
+        while (setupPending()) {
+            if (waited() >= linkWaitMs) return false
+            delay(minOf(holdPollMs, SETUP_POLL_MS))
+        }
+        ConnectionKeepAlive.log("notification text waited ${waited()} ms for the connection setup" + if (sinceLink() >= setupLimitMs) " (its limit)" else "")
+        return true
+    }
+
+    /** The line of this link held by [turn]: only its texts and urgent ones go out until the block ends. */
+    inner class Turn internal constructor() {
+        /**
+         * Sends [buffers] (each already inverted) in order, with no pause of the watch between them; the first that is
+         * not SENT ends them. Waits first until the watch allows a text. Written on this link only: when it drops
+         * nothing of them goes out on the next one. The outcome of the last one that was tried.
+         */
+        suspend fun send(vararg buffers: ByteArray): NotificationSender.Outcome {
+            return onAir(urgent = false) {
+                var outcome = NotificationSender.Outcome.EMPTY
+                for (buffer in buffers) {
+                    outcome = writePieces(buffer, { true }, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
+                    logOutcome(buffer, outcome)
+                    if (outcome != NotificationSender.Outcome.SENT) break
+                }
+                outcome
+            } ?: NotificationSender.Outcome.HELD_TOO_LONG.also { logOutcome(buffers.first(), it) }
+        }
+    }
+
+    /**
+     * Runs [block] while it holds the line: the texts it sends with its [Turn] go out with nothing of another sender
+     * between them but urgent ones, and an ordinary text handed over meanwhile ([send]) goes out after them. [block]
+     * must not wait for an ordinary [send] or [sendTogether] itself, they wait for its end. Cancelling the caller ends it between two texts.
+     */
+    suspend fun <T> turn(block: suspend (Turn) -> T): T = mutex.withLock { block(Turn()) }
+
+    /**
+     * One text: a link that drops before its end sends it once more, whole, after the same waits as the first time.
+     * [then] runs with its outcome before any other text can go out (not when it was never allowed).
+     */
+    private suspend fun sendOne(buffer: ByteArray, wanted: () -> Boolean, urgent: Boolean, then: suspend (NotificationSender.Outcome) -> Unit = {}): NotificationSender.Outcome {
+        for (last in listOf(false, true)) {
+            var dropped = false
+            val outcome = onAir(urgent) {
+                val sent = writePieces(buffer, wanted, urgent = urgent)
+                dropped = sent == null
+                (sent ?: NotificationSender.Outcome.WRITE_FAILED).also { if (!dropped || last) then(it) }
+            } ?: return NotificationSender.Outcome.HELD_TOO_LONG
+            if (!dropped) return outcome
+            ConnectionKeepAlive.log("notification text: the link dropped " + if (last) "again between two chunks" else "between two chunks, the whole text is sent once more")
+        }
+        return NotificationSender.Outcome.WRITE_FAILED
     }
 
     private fun logOutcome(buffer: ByteArray, outcome: NotificationSender.Outcome) {
         if (outcome == NotificationSender.Outcome.SENT) sentCount.incrementAndGet()
         ConnectionKeepAlive.log(
             when (outcome) {
-                NotificationSender.Outcome.SENT -> "notification text sent (${buffer.size} bytes): ${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)}"
-                NotificationSender.Outcome.HELD_TOO_LONG -> "notification text dropped: the watch did not allow it for ${holdLimitMs / 1000} s (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})"
-                NotificationSender.Outcome.WRITE_FAILED -> "notification text dropped: a chunk write failed"
+                NotificationSender.Outcome.SENT -> "notification text sent (${buffer.size} bytes): ${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)}${frameLine(buffer)}"
+                NotificationSender.Outcome.HELD_TOO_LONG -> "notification text dropped: the watch did not allow it for ${holdLimitMs / 1000} s, or no link had its setup done for ${linkWaitMs / 1000} s (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})"
+                NotificationSender.Outcome.WRITE_FAILED -> "notification text dropped: a chunk write failed (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})${frameLine(buffer)}"
                 NotificationSender.Outcome.EMPTY -> "notification text dropped: empty"
             },
         )
     }
+
+    /** The frame itself without its words, its writes and its moment on the link; "" unless [NotificationFrameLog.on]. */
+    private fun frameLine(buffer: ByteArray): String =
+        if (!NotificationFrameLog.on) "" else "; frame ${org.avmedia.gshockapi.io.AppNotificationIOFunctional.withoutWords(buffer)}; " +
+            "writes of ${chunks(buffer, gate.chunkSize()).joinToString(" + ") { it.size.toString() }} bytes, ended ${sinceLink()} ms after the link came"
 
     private fun logDropped(buffer: ByteArray) =
         ConnectionKeepAlive.log("notification text dropped: its sender stopped waiting before it went out (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})")
@@ -262,7 +368,7 @@ class LinkNotificationSender internal constructor(
      * went out, so the rest was not sent (on the next link it would arrive without its start). [thisLinkOnly]: the first
      * chunk too ends with the link instead of waiting for the next one.
      */
-    private suspend fun writePieces(buffer: ByteArray, wanted: () -> Boolean, thisLinkOnly: Boolean = false): NotificationSender.Outcome? {
+    private suspend fun writePieces(buffer: ByteArray, wanted: () -> Boolean, thisLinkOnly: Boolean = false, urgent: Boolean = false): NotificationSender.Outcome? {
         val pieces = chunks(buffer, gate.chunkSize())
         if (pieces.isEmpty()) return NotificationSender.Outcome.EMPTY
         var drops = 0
@@ -271,7 +377,7 @@ class LinkNotificationSender internal constructor(
             val ok = when {
                 writer !== linkWriter -> writer(piece)
                 i > 0 || thisLinkOnly -> laterWriter(piece)
-                else -> firstWriter(piece, wanted)
+                else -> firstWriter(piece, wanted, urgent) ?: return null
             }
             // The first chunk may have waited for the link: the count is taken once it went out. A drop right after the
             // last chunk went out is no reason to send again: the watch has the whole text and would show it twice.
@@ -284,6 +390,16 @@ class LinkNotificationSender internal constructor(
             if (i < pieces.size - 1) delay(spacingMs)
         }
         return NotificationSender.Outcome.SENT
+    }
+
+    companion object {
+        /**
+         * Longer than a setup takes: one held for a busy watch starts 20 s after the link came
+         * ([ConnectionSetup.HELD_LIMIT_MS]) and ended 26 s later at most in the logs of a GBX-H5600.
+         */
+        const val SETUP_LIMIT_MS = 60_000L
+
+        private const val SETUP_POLL_MS = 100L
     }
 }
 

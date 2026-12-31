@@ -48,7 +48,7 @@ class SetupStepTimeoutTest {
         waitUntil("the setup ended", 3_000) { !setup.isRunning() }
         assertTrue(TestLog.recentEvents().any { "connection setup ended at WAIT_11" in it })
         // The time still goes; a half-set-up link gets no workout offer from its next 0x28.
-        assertTrue(TestLog.recentEvents().any { "time and DST write started after the ended setup" in it })
+        waitUntil("the time write said") { TestLog.recentEvents().any { "time and DST write started after the ended setup" in it } }
         setup.on28(clear28)
         assertFalse("no workout offer after an ended setup", offered)
     }

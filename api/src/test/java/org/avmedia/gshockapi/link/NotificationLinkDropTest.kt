@@ -161,7 +161,7 @@ class NotificationLinkDropTest {
         assertEquals("only the two first chunks went out", listOf(20, 20), sizes(gatt))
         val lines = TestLog.recentEvents()
         assertTrue(lines.toString(), lines.any { it.endsWith("notification text: the link dropped again between two chunks") })
-        assertTrue(lines.toString(), lines.any { it.endsWith("notification text dropped: a chunk write failed") })
+        assertTrue(lines.toString(), lines.any { it.contains("notification text dropped: a chunk write failed") })
     }
 
     @Test fun aTextThatFitsOneChunkIsNotSentTwice(): Unit = runBlocking {

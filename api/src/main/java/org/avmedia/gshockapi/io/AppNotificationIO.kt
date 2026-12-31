@@ -176,6 +176,25 @@ object AppNotificationIOFunctional {
     }.getOrElse { "frame not readable (${inverted.size} bytes)" }
 
     /**
+     * The bytes of a frame in hex, as before the inversion, for the log of a testing build: each field's words are
+     * replaced by their count ("05 00 <5>"), all else is there, so the frame can be made again with other words.
+     * [inverted] as in [describe]; one that does not read as a frame gives its size only.
+     */
+    fun withoutWords(inverted: ByteArray): String = runCatching {
+        val b = inverted.map { (it.toInt() xor 0xFF) and 0xFF }
+        fun hex(l: List<Int>) = l.joinToString(" ") { "%02X".format(it) }
+        val parts = mutableListOf(hex(b.subList(0, 22)))
+        var at = 22
+        repeat(WATCH_LIMITS.size) {
+            val n = b[at] or (b[at + 1] shl 8)
+            require(at + 2 + n <= b.size)
+            parts += hex(b.subList(at, at + 2)) + if (n > 0) " <$n>" else ""
+            at += 2 + n
+        }
+        parts.joinToString(" ") + if (at < b.size) " <${b.size - at} left over>" else ""
+    }.getOrElse { "not readable (${inverted.size} bytes)" }
+
+    /**
      * [text] cut to [maxBytes] of UTF-8 on whole characters, nothing added (as the watch's own app cuts each field to
      * the size the watch gives in 0x3D 30). A longer field is not shown by the watch.
      */

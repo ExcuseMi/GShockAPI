@@ -50,6 +50,31 @@ class WatchApiTest {
         return withTimeout(3_000) { read.await() }
     }
 
+    /** A call or a buzz sent as one, and its delete, go out while messages are being put back; an ordinary one after them. */
+    @Test fun aCallAndItsDeleteDoNotWaitForATurn(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "T1", gatt)
+        link.notifications.gate.onCondition("0x28 05 20 00 00 FA 00 00 00 00")
+        val api = link.api
+        fun n(id: Int, type: NotificationType = NotificationType.MESSAGE) = AppNotification(type, "20261201T090000", "App", "n$id", "Text", id = id)
+        // The ids on the wire, a delete as minus the id (each frame's bytes are inverted; id low byte first, then the event).
+        fun ids() = gatt.writes().map { w -> w.split(' ').drop(1).map { it.toInt(16) xor 0xFF } }
+            .filter { it.size > 20 && it[1] == 0 && it[2] == 0 && it[3] == 0 }.map { if (it[4] == 2) -it[0] else it[0] }
+        val ordinary = api.notificationTurn { turn ->
+            assertEquals(NotificationSender.Outcome.SENT, turn.put(n(1), deleteFirst = false))
+            val live = async(kotlinx.coroutines.Dispatchers.Default) { api.sendAppNotificationAndWait(n(9)) }
+            withTimeout(5_000) {
+                assertEquals(NotificationSender.Outcome.SENT, api.sendAppNotificationAndWait(n(5, NotificationType.PHONE_CALL)))
+                assertEquals(NotificationSender.Outcome.SENT, api.deleteAppNotification(5))
+            }
+            assertFalse("the ordinary one waits for the turn", live.isCompleted)
+            assertEquals(NotificationSender.Outcome.SENT, turn.put(n(2), deleteFirst = true))
+            live
+        }
+        assertEquals(NotificationSender.Outcome.SENT, withTimeout(5_000) { ordinary.await() })
+        assertEquals(listOf(1, 5, -5, -2, 2, 9), ids())
+    }
+
     @Test fun theApiIsReachedByKeyAndIsEachWatchsOwn(): Unit = runBlocking {
         val a = readyLink(links, "A", FakeGatt())
         val b = readyLink(links, "B", FakeGatt())
@@ -135,6 +160,7 @@ class WatchApiTest {
         val b = readyLink(links, "B", gattB)
         a.watchInfo.setNameAndModel("CASIO DW-H5600")
         b.watchInfo.setNameAndModel("CASIO GW-B5600")
+        a.connection.setup.onWatchSetupDone() // an H5600 gets its texts after its setup
         listOf(a, b).forEach { it.notifications.gate.onCondition("0x28 00 00 00 00 FF 00 00 00 00") }
         val spacingOfTheOne = SingleWatchLink.notifications.sender.spacingMs
         val text = AppNotification(NotificationType.MESSAGE, "20261125T100000", "app", "title", "text")

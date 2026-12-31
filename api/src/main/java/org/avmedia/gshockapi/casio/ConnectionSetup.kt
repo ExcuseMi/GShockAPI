@@ -31,6 +31,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         const val HELD_REREAD_MS = 5_000L
 
         /**
+         * How long after its link came a held setup of a link the watch made (kinds 13 and 14) starts anyway
+         * ([ConnectionSetup.heldLimitMs]). Logs of a GBX-H5600: with the setup held the watch ended each such link 44 to
+         * 45 s after it came; with the setup done and the bit set all the time the link stayed. The setup took up to 17 s
+         * on a slow link, seldom more.
+         */
+        const val HELD_LIMIT_MS = 20_000L
+
+        /**
          * How long one step of the setup waits for the watch's answer before the setup ends on that link
          * ([ConnectionSetup.stepTimeoutMs]). Well above a read's 10 s and the `39 03` to `39 02` wait (about 13 s seen).
          */
@@ -117,7 +125,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /**
      * Whether the watch was busy when its link came (in a measurement or exercise screen, or busy with reason 4, as the
-     * link's owner last knew it): the setup's writes then wait until an `0x28` with b8 bit 04 clear comes ([heldKind]).
+     * link's owner last knew it): the setup's writes then wait until an `0x28` with b8 bit 04 clear comes ([heldKind]),
+     * on kinds 13 and 14 at most [heldLimitMs].
      */
     @Volatile var watchBusy: () -> Boolean = { false }
 
@@ -140,6 +149,14 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
 
     /** How long a setup held for a known busy watch waits for its `0x28` answer before it reads it once more. A test seam. */
     @Volatile var heldRereadMs: Long = HELD_REREAD_MS
+
+    /** How long after the link came a held setup waits at most on kinds 13 and 14 ([HELD_LIMIT_MS]). A test seam. */
+    @Volatile var heldLimitMs: Long = HELD_LIMIT_MS
+
+    private var limitTimer: kotlinx.coroutines.Job? = null
+
+    /** When this link came ([reset]), monotonic. */
+    @Volatile private var linkSince = System.nanoTime()
 
     /** The `0x10` answer whose setup waits for a clear `0x28` ([watchBusy], or the first `0x28` of the link); run by [on28]. */
     @Volatile private var heldKind: String? = null
@@ -287,9 +304,24 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
     /** `47 01` came (called by this link's [ConnectionKeepAlive.onSetup]). */
     fun onWatchSetupDone() {
         watchSetupDone = true
-        val link = linkNumber
+        over(linkNumber)
+    }
+
+    @Volatile private var over = false
+
+    /**
+     * True once the setup of this link is over ([onSetupOver]: `47 01`, done on a kind without it, or ended by the step
+     * watchdog) and none is held. False between two links.
+     */
+    fun isOver(): Boolean = over && heldKind == null
+
+    private fun over(link: Int) {
+        if (link == linkNumber) over = true
         runCatching { onSetupOver(link) }
     }
+
+    /** How long ago this link came (or the last one ended, while there is none). */
+    fun sinceLinkMs(): Long = (System.nanoTime() - linkSince) / 1_000_000
 
     /**
      * Run with the link number ([linkNumber]) when the setup of that link is over: `47 01` came, the setup is done on a
@@ -302,6 +334,9 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         firstTimer?.cancel()
         rereadTimer?.cancel()
         stepTimer?.cancel()
+        limitTimer?.cancel()
+        limitTimer = null
+        linkSince = System.nanoTime()
         firstTimer = null
         rereadTimer = null
         stepTimer = null
@@ -309,6 +344,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         linkNumber++
         framesThisLink = 0
         watchSetupDone = false
+        over = false
         lastKind = null
         runCatching { onReset() }
         deferredKind = null
@@ -345,6 +381,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             if (heldKind == null) return
             ConnectionKeepAlive.log("Connection kind $kind: the watch was busy (0x28 b8 bit 04 or reason 4) when its link ended; setup writes wait, only 0x28 is read")
             keepAlive.writer.request(CODE_CONDITION)
+            limitHold()
             val answers = heldAnswers
             // A lost answer would leave the setup waiting for the next check of the app (minutes): read it once more.
             rereadTimer?.cancel()
@@ -372,6 +409,33 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
                 if (linkNumber != link || step != Step.WAIT_FIRST_28) return@launch
                 val held = heldKind ?: return@launch
                 startHeld(held, "no 0x28 answer in ${firstConditionWaitMs} ms: the connection setup starts")
+            }
+        }
+    }
+
+    /**
+     * A held setup does not wait for ever on a link the watch made (kinds 13 and 14): the watch ends a link whose setup
+     * does not come. Its `0x28` is read once more halfway, so a screen that closed starts it sooner; at [heldLimitMs]
+     * after the link came it starts with the bit still set. That is the setup of every link: the name written back and
+     * the `0x39` exchange, which leaves the time alone while the bit is set. All else the app holds stays held. The
+     * other kinds have shown no such end and wait on. Called with [lock] held; once per link.
+     */
+    private fun limitHold() {
+        if (limitTimer != null || lastKind !in SELF_CONNECT_KINDS) return
+        val link = linkNumber
+        val left = (heldLimitMs - sinceLinkMs()).coerceAtLeast(0)
+        limitTimer = timers.launch {
+            kotlinx.coroutines.delay(left / 2)
+            synchronized(lock) {
+                if (linkNumber != link || heldKind == null) return@launch
+                keepAlive.writer.request(CODE_CONDITION)
+            }
+            kotlinx.coroutines.delay(left - left / 2)
+            synchronized(lock) {
+                if (linkNumber != link) return@launch
+                val held = heldKind ?: return@launch
+                rereadTimer?.cancel()
+                startHeld(held, "0x28 b8 bit 04 still set ${heldLimitMs / 1000} s after the link came: the connection setup starts, the watch ends a link without it; all else still waits")
             }
         }
     }
@@ -423,7 +487,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
                         // Not DONE: a half-set-up link gets no workout offer ([afterSetup]).
                         step = Step.ENDED
                         ConnectionKeepAlive.log("connection setup ended at $at: no answer in ${stepTimeoutMs / 1000} s; the rest of the setup is left out on this link")
-                        runCatching { onSetupOver(link) }
+                        over(link)
                         // The time still goes, as at the end of a setup, when the app allows it now (its night rule).
                         if (runCatching { timeAtSetup(lastKind) }.getOrDefault(true)) {
                             timeStep()
@@ -487,8 +551,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         }
         step = Step.DONE
         // A link the phone made gets no 47 01: its setup is over here (the time write holds the link on its own).
-        val link = linkNumber
-        runCatching { onSetupOver(link) }
+        over(linkNumber)
         if (reconnectKind) {
             keepAlive.writer.request(CODE_DEVICE_INFO)
             ConnectionKeepAlive.log("0x26 requested")
@@ -566,6 +629,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         if (still) {
             // Held, not running: reads wait for a running setup, and only 0x28 is read while the watch is busy.
             step = Step.WAIT_KIND
+            limitHold()
             ConnectionKeepAlive.log(if (first) "0x28 b8 bit 04 set at the link: the connection setup waits for it to clear" else "0x28 b8 bit 04 still set: the connection setup still waits")
         } else {
             val why = if (bit) "0x28 b8 bit 04 clear" else "0x28 b8 bit 04 set but let go by the app (safety net)"

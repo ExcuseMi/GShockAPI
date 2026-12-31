@@ -129,6 +129,73 @@ class NotificationSenderTest {
         assertEquals(listOf(7), written.toList())
     }
 
+    // The messages put back after a new link hold the line: one that arrives meanwhile goes out after them.
+    @Test fun aTextSentDuringATurnGoesOutAfterIt() = runBlocking {
+        val sender = WatchLink.notifications.sender
+        val out = sender.turn { turn ->
+            val first = turn.send(ByteArray(7))
+            val live = sender.send(ByteArray(3))
+            Thread.sleep(50)
+            val second = turn.send(ByteArray(8), ByteArray(9))
+            Triple(first, live, second)
+        }
+        assertEquals(NotificationSender.Outcome.SENT, out.second.await())
+        assertEquals(listOf(NotificationSender.Outcome.SENT, NotificationSender.Outcome.SENT), listOf(out.first, out.third))
+        assertEquals(listOf(7, 8, 9, 3), written.toList())
+    }
+
+    // A call or a wake-up buzz waits neither for a turn nor for the ordinary texts in line; two of them keep their order.
+    @Test fun anUrgentTextGoesOutInsideATurnAndTheTurnGoesOn() = runBlocking {
+        val sender = WatchLink.notifications.sender
+        val ordinary = sender.turn { turn ->
+            turn.send(ByteArray(7))
+            val live = sender.send(ByteArray(3))
+            assertEquals(NotificationSender.Outcome.SENT, sender.send(ByteArray(4), urgent = true).await())
+            assertEquals(NotificationSender.Outcome.SENT, sender.send(ByteArray(5), urgent = true).await())
+            turn.send(ByteArray(8))
+            live
+        }
+        ordinary.join()
+        assertEquals(listOf(7, 4, 5, 8, 3), written.toList())
+    }
+
+    // Never inside another text: the watch would take the pieces as one.
+    @Test fun anUrgentTextWaitsForTheTextOnTheAir() = runBlocking {
+        val sender = WatchLink.notifications.sender
+        NotificationSender.spacingMs = 60
+        val long = sender.send(ByteArray(50))
+        waitFor { written.isNotEmpty() }
+        sender.send(ByteArray(4), urgent = true).join()
+        long.join()
+        assertEquals(listOf(20, 20, 10, 4), written.toList())
+    }
+
+    @Test fun aPauseHoldsAnUrgentTextToo() {
+        NotificationGate.onManager("0x3D 11")
+        val out = WatchLink.notifications.sender.send(ByteArray(4), urgent = true)
+        Thread.sleep(50)
+        assertTrue(written.isEmpty())
+        NotificationGate.onManager("0x3D 02")
+        assertEquals(NotificationSender.Outcome.SENT, runBlocking { out.await() })
+    }
+
+    @Test fun aPauseHoldsTheRestOfATurnButNotAUnitOfIt() = runBlocking {
+        NotificationSender.writer = { written += it.size; if (it.size == 7) NotificationGate.onManager("0x3D 11"); true }
+        WatchLink.notifications.sender.turn { turn ->
+            turn.send(ByteArray(7), ByteArray(8))
+            assertEquals(listOf(7, 8), written.toList())
+            NotificationSender.holdLimitMs = 50
+            assertEquals(NotificationSender.Outcome.HELD_TOO_LONG, turn.send(ByteArray(9)))
+        }
+        assertEquals(listOf(7, 8), written.toList())
+    }
+
+    @Test fun aFailedFirstEndsAUnitOfATurn() = runBlocking {
+        NotificationSender.writer = { written += it.size; false }
+        assertEquals(NotificationSender.Outcome.WRITE_FAILED, WatchLink.notifications.sender.turn { it.send(ByteArray(7), ByteArray(12)) })
+        assertEquals(listOf(7), written.toList())
+    }
+
     // A text held by a pause whose sender stopped waiting (the link ended) never goes out, also not after a later start
     // command: it went out ahead of the next link's own delete before.
     @Test fun aHeldTextWhoseSenderStoppedWaitingIsNeverWritten() {
