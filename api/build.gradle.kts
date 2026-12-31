@@ -64,6 +64,8 @@ android {
             // A hang fails fast instead of holding the build: each test has a limit (TestWatchdog names the test
             // and ends it), the whole task 20 minutes.
             it.useJUnitPlatform()
+            // One test process; -PtestForks=4: four at a time.
+            it.maxParallelForks = providers.gradleProperty("testForks").getOrElse("1").toInt()
             it.systemProperty(
                 "gshockapi.test.timeoutSeconds",
                 providers.gradleProperty("gshockapi.test.timeoutSeconds").getOrElse("180"),

@@ -34,6 +34,7 @@ class LifeLogLinkTest {
     }
 
     @Before fun install() {
+        TestLog.clear() // the lines of the test class before this one in the same process
         H5600HealthIO.stepCounterSupported = { true }
         singleSetup.reset()
         singleSetup.onWatchSetupDone()
