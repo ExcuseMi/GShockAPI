@@ -40,6 +40,7 @@ class OcwFirstConnectionTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val transport = Transport()
     private lateinit var queue: WatchQueue
+    private val savedQueue = WatchLink.queue
     private val allFeatures = CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID
 
     @Before fun install() {
@@ -49,6 +50,7 @@ class OcwFirstConnectionTest {
     }
 
     @After fun restore() {
+        WatchLink.queue = savedQueue
         WatchInfo.reset()
     }
 

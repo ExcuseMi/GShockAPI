@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -32,6 +33,9 @@ class LifeLogLinkTest {
         sync.onMessage(H5600Channel.CONVOY, ByteArray(9) { 0x06.toByte() })
         return sync.onMessage(H5600Channel.DRSP, end)
     }
+
+    /** The read sends its first setup request on the single link. */
+    @get:Rule val singleWatch = org.avmedia.gshockapi.link.SilentSingleWatch()
 
     @Before fun install() {
         TestLog.clear() // the lines of the test class before this one in the same process

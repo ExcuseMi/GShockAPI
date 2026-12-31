@@ -46,6 +46,7 @@ class WatchQueueTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val transport = FakeTransport()
     private lateinit var queue: WatchQueue
+    private val savedQueue = WatchLink.queue
     private val allFeatures = CasioConstants.CASIO_ALL_FEATURES_CHARACTERISTIC_UUID
 
     @Before fun install() {
@@ -61,6 +62,7 @@ class WatchQueueTest {
     }
 
     @After fun restore() {
+        WatchLink.queue = savedQueue
         CommandTable.strict = false
         CommandTable.layoutsApply = { org.avmedia.gshockapi.WatchInfo.protocol === H5600Protocol }
         singleKeepAlive.writer = singleKeepAlive.linkWriter

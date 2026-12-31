@@ -24,6 +24,8 @@ class LinkWatchStateTest {
 
     @get:Rule val timeout: Timeout = Timeout.seconds(30)
 
+    @get:Rule val singleWatch = SilentSingleWatch()
+
     private val links = testLinks()
 
     private val kind1 = "0x10 17 62 07 38 85 CD 7F 01 03 0F FF FF FF FF 24 00 00 00"

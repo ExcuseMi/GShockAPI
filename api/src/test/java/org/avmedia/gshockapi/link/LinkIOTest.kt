@@ -29,6 +29,8 @@ class LinkIOTest {
 
     @get:Rule val timeout: Timeout = Timeout.seconds(30)
 
+    @get:Rule val singleWatch = SilentSingleWatch()
+
     private val links = testLinks()
 
     /** [hex] from [link]'s watch: to its frame sequencer (a read that waits ends) and to its dispatcher. */
@@ -82,7 +84,8 @@ class LinkIOTest {
             link.watchInfo.setNameAndModel("CASIO GBX-H5600")
             val read = async { link.io.status.requestCondition() }
             waitUntil("28 asked") { gatt.writes().contains("w 28") }
-            answer(link, reply)
+            // The whole frame, as the watch sends it: one shorter than its layout fails the read.
+            answer(link, "$reply 00 00 FA 00 00 00 00")
             assertEquals(reply, percent, withTimeout(3_000) { read.await() }.batteryLevel)
         }
     }
