@@ -35,6 +35,8 @@ data class JobSpec(
      * the watch refused one (`03 01`, `00 01 04` busy) that came right after another exchange or transfer.
      */
     val startsQuiet: Boolean = false,
+    /** Asked while the link is not ready, the job ends at once ([FailReason.DISCONNECTED]) instead of waiting for the next link. */
+    val thisLinkOnly: Boolean = false,
 ) {
     companion object {
         /** How long a command waits for a watch that is away before it fails (3 min). */

@@ -99,6 +99,28 @@ class WatchApiTest {
         assertEquals("delete, add, changed, add, changed", listOf(2, 0, 1, 0, 1), events)
     }
 
+    /** The link drops between a message and its mark: that mark and the next pair end at once, no line waits for the next link. */
+    @Test fun aDropInAPairLetsTheLineGo(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "R2", gatt)
+        link.notifications.gate.onCondition("0x28 05 20 00 00 FA 00 00 00 00")
+        val n = AppNotification(NotificationType.MESSAGE, "20261201T090000", "App", "t", "Text", id = 7)
+        val put = async(kotlinx.coroutines.Dispatchers.Default) { link.api.notificationTurn { t -> (7..8).map { t.putRead(n.copy(id = it), deleteFirst = false, floorMs = 200) } } }
+        withTimeout(5_000) { while (gatt.writes().isEmpty()) delay(5) }
+        delay(50)
+        link.onGattLost()
+        val out = withTimeout(2_000) { put.await() }
+        assertEquals(NotificationTurn.ReadPut(NotificationSender.Outcome.SENT, NotificationSender.Outcome.WRITE_FAILED), out[0])
+        assertEquals(NotificationSender.Outcome.WRITE_FAILED, out[1].put)
+        // A long text put back is as quick to end, and nothing of it goes out on the next link.
+        val long = withTimeout(2_000) { link.api.notificationTurn { it.put(n.copy(text = "x".repeat(250)), deleteFirst = false) } }
+        assertEquals(NotificationSender.Outcome.WRITE_FAILED, long)
+        val before = gatt.writes().size
+        link.onGattReady().await()
+        delay(200)
+        assertEquals(before, gatt.writes().size)
+    }
+
     @Test fun theApiIsReachedByKeyAndIsEachWatchsOwn(): Unit = runBlocking {
         val a = readyLink(links, "A", FakeGatt())
         val b = readyLink(links, "B", FakeGatt())

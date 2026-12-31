@@ -173,13 +173,19 @@ class WatchJobQueue internal constructor(
         }
         result.invokeOnCompletion { if (it != null) job.cancel() }
         // In the line before the job's coroutine runs: the order of asking is the order of running.
-        synchronized(lock) {
+        val refused = synchronized(lock) {
             live += t
             t.grantsAtAsk = grants
+            // Under the lock: a drop either ends it with the others ([linkDown]) or is seen here.
+            if (spec.thisLinkOnly && _state.value != LinkState.READY) return@synchronized true
             t.round = roundLocked(t)
             enlistLocked(t)
+            false
         }
-        job.start()
+        if (refused) {
+            t.endReason = FailReason.DISCONNECTED
+            job.cancel()
+        } else job.start()
         return result
     }
 

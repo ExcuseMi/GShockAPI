@@ -109,25 +109,31 @@ class LinkNotificationSender internal constructor(
     @Volatile var spacingMs = LongProcess.NOTIFICATION_TEXTS.chunkGapMs ?: 2_000L
 
     /** One write on the notification characteristic of this link; true when its write result came. */
-    @Volatile var writer: suspend (ByteArray) -> Boolean = { chunk -> write(link, chunk, org.avmedia.gshockapi.link.OnDisconnect.WAIT) }
+    @Volatile var writer: suspend (ByteArray) -> Boolean = { chunk -> write(link, chunk, org.avmedia.gshockapi.link.OnDisconnect.WAIT, more = false) }
 
     /**
      * A chunk after the first: it ends with the link instead of waiting for the next one (it waited up to 3 minutes and
-     * went out there alone). A test that puts its own [writer] in gets that one for every chunk.
+     * went out there alone), also when it is asked while the link is down. A test that puts its own [writer] in gets that one for every chunk.
      */
     private val linkWriter = writer
-    private val laterWriter: suspend (ByteArray) -> Boolean = { chunk -> write(link, chunk, org.avmedia.gshockapi.link.OnDisconnect.CANCEL) }
+    private val laterWriter: suspend (ByteArray, Boolean) -> Boolean = { chunk, more -> write(link, chunk, org.avmedia.gshockapi.link.OnDisconnect.CANCEL, more) }
+
+    /**
+     * The quiet a health or workout read waits for after a chunk; with [more] to come it does not begin before the next
+     * one. It began in the 2 s between two chunks, and the rest, the mark and every new text waited 20 s and more for it.
+     */
+    private fun settle(more: Boolean): Long = org.avmedia.gshockapi.link.JobSpec.COMMAND_SETTLE_MS + if (more) spacingMs else 0L
 
     /**
      * The first chunk of a text: it may wait for the next link, and is written only when the text is still [wanted] once
      * its turn comes. A text cancelled meanwhile (a phone call that ended) went out late on that link; it ends here with
      * a CancellationException, nothing written.
      */
-    private val firstWriter: suspend (ByteArray, () -> Boolean, Boolean) -> Boolean? = { chunk, wanted, urgent ->
+    private val firstWriter: suspend (ByteArray, () -> Boolean, Boolean, Boolean) -> Boolean? = { chunk, wanted, urgent, more ->
         val gone = { CancellationException("its sender stopped waiting") }
         // The link ended before its turn and this is the next one: its setup comes first.
         var early = false
-        val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt()) {
+        val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt(), settleMs = settle(more)) {
             if (!wanted()) throw gone()
             if (!urgent && setupPending()) { early = true; error("the connection setup is not over") }
             chunk
@@ -141,8 +147,8 @@ class LinkNotificationSender internal constructor(
         }
     }
 
-    private suspend fun write(link: org.avmedia.gshockapi.link.WatchLink, chunk: ByteArray, rule: org.avmedia.gshockapi.link.OnDisconnect): Boolean =
-        when (val out = link.command(GetSetMode.NOTIFY, chunk, rule).await()) {
+    private suspend fun write(link: org.avmedia.gshockapi.link.WatchLink, chunk: ByteArray, rule: org.avmedia.gshockapi.link.OnDisconnect, more: Boolean): Boolean =
+        when (val out = link.command(GetSetMode.NOTIFY, chunk, rule, settle(more), thisLinkOnly = rule == org.avmedia.gshockapi.link.OnDisconnect.CANCEL).await()) {
             is JobOutcome.Done -> out.value.ok
             is JobOutcome.Failed -> false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
         }
@@ -409,8 +415,8 @@ class LinkNotificationSender internal constructor(
             if (i > 0 && linkDrops() != drops) return null
             val ok = when {
                 writer !== linkWriter -> writer(piece)
-                i > 0 || thisLinkOnly -> laterWriter(piece)
-                else -> firstWriter(piece, wanted, urgent) ?: return null
+                i > 0 || thisLinkOnly -> laterWriter(piece, i < pieces.lastIndex)
+                else -> firstWriter(piece, wanted, urgent, i < pieces.lastIndex) ?: return null
             }
             // The first chunk may have waited for the link: the count is taken once it went out. A drop right after the
             // last chunk went out is no reason to send again: the watch has the whole text and would show it twice.

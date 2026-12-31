@@ -328,8 +328,8 @@ class WatchLink internal constructor(
     @Volatile internal var timeRetryMs: Long = 3_000L
 
     /** One request or write as a command job (fire and forget unless the result is awaited). */
-    fun command(handle: GetSetMode, data: ByteArray, onDisconnect: OnDisconnect = OnDisconnect.WAIT): Deferred<JobOutcome<Outcome>> =
-        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), (data.firstOrNull()?.toInt() ?: 0) and 0xFF), COMMANDS, priorityOf(handle), onDisconnect = onDisconnect, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+    fun command(handle: GetSetMode, data: ByteArray, onDisconnect: OnDisconnect = OnDisconnect.WAIT, settleMs: Long = JobSpec.COMMAND_SETTLE_MS, thisLinkOnly: Boolean = false): Deferred<JobOutcome<Outcome>> =
+        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), (data.firstOrNull()?.toInt() ?: 0) and 0xFF), COMMANDS, priorityOf(handle), onDisconnect = onDisconnect, settleMs = settleMs, thisLinkOnly = thisLinkOnly)) {
             exchange(handle, data)
         }
 
@@ -337,8 +337,8 @@ class WatchLink internal constructor(
      * [command] for a frame that is made when its turn comes ([frame] may wait: a time is stamped right before it goes
      * out, not when it was asked behind other writes). [onAck] hears how long a write that got through took.
      */
-    fun command(handle: GetSetMode, code: Int, onAck: (Long) -> Unit = {}, frame: suspend () -> ByteArray): Deferred<JobOutcome<Outcome>> =
-        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), code and 0xFF), COMMANDS, priorityOf(handle), settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+    fun command(handle: GetSetMode, code: Int, onAck: (Long) -> Unit = {}, settleMs: Long = JobSpec.COMMAND_SETTLE_MS, frame: suspend () -> ByteArray): Deferred<JobOutcome<Outcome>> =
+        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), code and 0xFF), COMMANDS, priorityOf(handle), settleMs = settleMs)) {
             val data = frame()
             val start = System.nanoTime()
             exchange(handle, data).also { if (it.ok) onAck((System.nanoTime() - start) / 1_000_000L) }
@@ -350,9 +350,9 @@ class WatchLink internal constructor(
      */
     private fun priorityOf(handle: GetSetMode): JobPriority = if (handle == GetSetMode.NOTIFY) JobPriority.NOTIFICATION else JobPriority.COMMAND
 
-    /** Notification [frames] in one job, [floorMs] apart and after the last, so nothing else gets the link between them; [each] hears each outcome, the first that failed ends it. A drop ends it. */
+    /** Notification [frames] in one job, [floorMs] apart and after the last, so nothing else gets the link between them; [each] hears each outcome, the first that failed ends it. A drop ends it, and a link that is down when it is asked. */
     fun notify(frames: List<ByteArray>, floorMs: Long, each: (Outcome) -> Unit): Deferred<JobOutcome<Unit>> =
-        submit(JobSpec("notification of ${frames.size} frames", COMMANDS, JobPriority.NOTIFICATION, onDisconnect = OnDisconnect.CANCEL, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+        submit(JobSpec("notification of ${frames.size} frames", COMMANDS, JobPriority.NOTIFICATION, onDisconnect = OnDisconnect.CANCEL, settleMs = JobSpec.COMMAND_SETTLE_MS, thisLinkOnly = true)) {
             for (f in frames) { val out = exchange(GetSetMode.NOTIFY, f); each(out); if (!out.ok) break; kotlinx.coroutines.delay(floorMs) }
         }
 
