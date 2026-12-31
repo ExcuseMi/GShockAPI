@@ -507,6 +507,19 @@ class WatchApi internal constructor(private val link: WatchLink) {
                     return if (deleteFirst) turn.send(frame(AppNotificationIOFunctional.encodeDeletePacket(notification.id)), text) else turn.send(text)
                 }
 
+                override suspend fun putRead(notification: AppNotification, deleteFirst: Boolean, floorMs: Long): NotificationTurn.ReadPut {
+                    if (isLong(notification)) return super.putRead(notification, deleteFirst, floorMs)
+                    val frames = listOfNotNull(
+                        if (deleteFirst) AppNotificationIOFunctional.encodeDeletePacket(notification.id) else null,
+                        AppNotificationIOFunctional.encodeNotificationPacket(notification),
+                        AppNotificationIOFunctional.encodeReadPacket(notification),
+                    ).map(::frame)
+                    val out = turn.sendAtOnce(frames, floorMs)
+                    // The message's own outcome, or what stopped the frames before it.
+                    val put = out.getOrNull(frames.size - 2) ?: out.last()
+                    return NotificationTurn.ReadPut(put, out.getOrNull(frames.size - 1) ?: NotificationSender.Outcome.EMPTY)
+                }
+
                 override fun isLong(notification: AppNotification) =
                     AppNotificationIOFunctional.encodeNotificationPacket(notification).size > link.notifications.gate.chunkSize()
 

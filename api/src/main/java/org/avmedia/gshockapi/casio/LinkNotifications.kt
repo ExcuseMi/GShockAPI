@@ -144,6 +144,23 @@ class LinkNotificationSender internal constructor(
             is JobOutcome.Failed -> false.also { ConnectionKeepAlive.log("notification chunk: ${out.detail}") }
         }
 
+    /** [frames] in one job of this link, so far apart, up to the first that fails: which went out. */
+    private val atOnce: suspend (List<ByteArray>, Long) -> List<Boolean> = { frames, floorMs ->
+        val oks = ArrayList<Boolean>()
+        if (writer !== linkWriter) {
+            for ((i, f) in frames.withIndex()) { if (i > 0) delay(floorMs); oks += writer(f); if (!oks.last()) break }
+        } else {
+            // Told when the last is written: the job keeps the link [floorMs] longer.
+            val written = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val job = link.notify(frames, floorMs) { oks += it.ok; if (!it.ok || oks.size == frames.size) written.complete(Unit) }
+            job.invokeOnCompletion { written.complete(Unit) }
+            written.await()
+            (if (oks.size < frames.size) job.await() as? JobOutcome.Failed else null)?.let { ConnectionKeepAlive.log("notification chunk: ${it.detail}") }
+        }
+        // A job that ended early (the link dropped) leaves the frame it was at as failed.
+        if (oks.size < frames.size && oks.lastOrNull() != false) oks + false else oks
+    }
+
     /**
      * Whether an ordinary text must still wait for this link's connection setup. An H5600 only: until its setup is over
      * ([ConnectionSetup.isOver]), at most [setupLimitMs] after the link came (a setup that waits for a busy watch on a link
@@ -305,6 +322,16 @@ class LinkNotificationSender internal constructor(
                 outcome
             } ?: NotificationSender.Outcome.HELD_TOO_LONG.also { logOutcome(buffers.first(), it) }
         }
+
+        /**
+         * [send] for [buffers] of one write each, [floorMs] apart, as one job of the link: no read or other write goes between
+         * them, nor in the [floorMs] after the last, in which the next can be handed over. The outcome of each that was tried; the first that is not SENT ends them.
+         */
+        suspend fun sendAtOnce(buffers: List<ByteArray>, floorMs: Long): List<NotificationSender.Outcome> =
+            onAir(urgent = false) {
+                val oks = atOnce(buffers, floorMs)
+                oks.mapIndexed { i, ok -> (if (ok) NotificationSender.Outcome.SENT else NotificationSender.Outcome.WRITE_FAILED).also { logOutcome(buffers[i], it) } }
+            } ?: listOf(NotificationSender.Outcome.HELD_TOO_LONG.also { logOutcome(buffers.first(), it) })
     }
 
     /**

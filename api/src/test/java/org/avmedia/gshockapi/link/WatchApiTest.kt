@@ -6,7 +6,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.avmedia.gshockapi.AppNotification
+import org.avmedia.gshockapi.NotificationTurn
 import org.avmedia.gshockapi.NotificationType
+import org.avmedia.gshockapi.ble.GetSetMode
 import org.avmedia.gshockapi.casio.CasioConstants
 import org.avmedia.gshockapi.casio.NotificationSender
 import org.avmedia.gshockapi.casio.WatchLink as SingleWatchLink
@@ -73,6 +75,28 @@ class WatchApiTest {
         }
         assertEquals(NotificationSender.Outcome.SENT, withTimeout(5_000) { ordinary.await() })
         assertEquals(listOf(1, 5, -5, -2, 2, 9), ids())
+    }
+
+    /** 12-31: a mark waited 1.5 s behind settings reads. Messages and their marks go as one, before the reads that wait. */
+    @Test fun aMessageAndItsMarkGoAsOneBeforeTheReadsThatWait(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "R1", gatt)
+        link.notifications.gate.onCondition("0x28 05 20 00 00 FA 00 00 00 00")
+        val n = AppNotification(NotificationType.MESSAGE, "20261201T090000", "App", "t", "Text", id = 7)
+        // One command runs while two others and the message wait.
+        val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val order = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val running = link.command(GetSetMode.SET, 0x13) { order += "running"; hold.await(); byteArrayOf(0x13, 1) }
+        val waiting = (1..2).map { i -> link.command(GetSetMode.SET, 0x13) { order += "waiting $i, ${gatt.writes().size} written"; byteArrayOf(0x13, i.toByte()) } }
+        val put = async(kotlinx.coroutines.Dispatchers.Default) { link.api.notificationTurn { t -> listOf(true, false).map { t.putRead(n, deleteFirst = it, floorMs = 60) } } }
+        withTimeout(5_000) { while (link.jobs.pending() < 4) delay(5) }
+        val before = gatt.writes().size
+        hold.complete(Unit)
+        assertEquals(List(2) { NotificationTurn.ReadPut(NotificationSender.Outcome.SENT, NotificationSender.Outcome.SENT) }, withTimeout(5_000) { put.await() })
+        withTimeout(5_000) { running.await(); waiting.forEach { it.await() } }
+        assertEquals("the running one, then both messages with their marks", "waiting 1, ${before + 6} written", order[1])
+        val events = gatt.writes().map { w -> w.split(' ').drop(1).map { it.toInt(16) xor 0xFF } }.filter { it.size > 20 && it[0] == 7 && it[1] == 0 }.map { it[4] }
+        assertEquals("delete, add, changed, add, changed", listOf(2, 0, 1, 0, 1), events)
     }
 
     @Test fun theApiIsReachedByKeyAndIsEachWatchsOwn(): Unit = runBlocking {

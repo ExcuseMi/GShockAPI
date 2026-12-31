@@ -326,7 +326,7 @@ class WatchLink internal constructor(
 
     /** One request or write as a command job (fire and forget unless the result is awaited). */
     fun command(handle: GetSetMode, data: ByteArray, onDisconnect: OnDisconnect = OnDisconnect.WAIT): Deferred<JobOutcome<Outcome>> =
-        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), (data.firstOrNull()?.toInt() ?: 0) and 0xFF), COMMANDS, JobPriority.COMMAND, onDisconnect = onDisconnect, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), (data.firstOrNull()?.toInt() ?: 0) and 0xFF), COMMANDS, priorityOf(handle), onDisconnect = onDisconnect, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
             exchange(handle, data)
         }
 
@@ -335,10 +335,22 @@ class WatchLink internal constructor(
      * out, not when it was asked behind other writes). [onAck] hears how long a write that got through took.
      */
     fun command(handle: GetSetMode, code: Int, onAck: (Long) -> Unit = {}, frame: suspend () -> ByteArray): Deferred<JobOutcome<Outcome>> =
-        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), code and 0xFF), COMMANDS, JobPriority.COMMAND, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+        submit(JobSpec("%s 0x%02X".format(handle.name.lowercase(), code and 0xFF), COMMANDS, priorityOf(handle), settleMs = JobSpec.COMMAND_SETTLE_MS)) {
             val data = frame()
             val start = System.nanoTime()
             exchange(handle, data).also { if (it.ok) onAck((System.nanoTime() - start) / 1_000_000L) }
+        }
+
+    /**
+     * A notification goes before the reads and settings that wait: on the watch's long interval each of those holds the
+     * link for 0.8 s or more (field 12-31: a mark waited 1.5 s behind them). One already running ends first.
+     */
+    private fun priorityOf(handle: GetSetMode): JobPriority = if (handle == GetSetMode.NOTIFY) JobPriority.NOTIFICATION else JobPriority.COMMAND
+
+    /** Notification [frames] in one job, [floorMs] apart and after the last, so nothing else gets the link between them; [each] hears each outcome, the first that failed ends it. A drop ends it. */
+    fun notify(frames: List<ByteArray>, floorMs: Long, each: (Outcome) -> Unit): Deferred<JobOutcome<Unit>> =
+        submit(JobSpec("notification of ${frames.size} frames", COMMANDS, JobPriority.NOTIFICATION, onDisconnect = OnDisconnect.CANCEL, settleMs = JobSpec.COMMAND_SETTLE_MS)) {
+            for (f in frames) { val out = exchange(GetSetMode.NOTIFY, f); each(out); if (!out.ok) break; kotlinx.coroutines.delay(floorMs) }
         }
 
     /** Extra steps of the setup after the subscriptions (protocol reads and writes), run inside the setup job. */
