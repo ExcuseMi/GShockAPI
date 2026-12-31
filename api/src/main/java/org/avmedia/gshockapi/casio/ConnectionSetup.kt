@@ -320,6 +320,13 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         runCatching { onSetupOver(link) }
     }
 
+    /**
+     * The watch was busy when this link came: its setup was held, or its first `0x28` had b8 bit 04 set. A measurement
+     * and a message open on the watch look the same.
+     */
+    @Volatile var busyAtLink = false
+        private set
+
     /** How long ago this link came (or the last one ended, while there is none). */
     fun sinceLinkMs(): Long = (System.nanoTime() - linkSince) / 1_000_000
 
@@ -345,6 +352,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         framesThisLink = 0
         watchSetupDone = false
         over = false
+        busyAtLink = false
         lastKind = null
         runCatching { onReset() }
         deferredKind = null
@@ -378,6 +386,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         if (runCatching { watchBusy() }.getOrDefault(false)) {
             // No 0x11, 0x23 or other write into a busy watch: only its 0x28 is read, the setup runs once it is clear.
             // Asking may have ended the hold (the app's safety net) and started the setup already ([onHoldEnded]).
+            busyAtLink = true
             if (heldKind == null) return
             ConnectionKeepAlive.log("Connection kind $kind: the watch was busy (0x28 b8 bit 04 or reason 4) when its link ended; setup writes wait, only 0x28 is read")
             keepAlive.writer.request(CODE_CONDITION)
@@ -418,7 +427,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
      * does not come. Its `0x28` is read once more halfway, so a screen that closed starts it sooner; at [heldLimitMs]
      * after the link came it starts with the bit still set. That is the setup of every link: the name written back and
      * the `0x39` exchange, which leaves the time alone while the bit is set. All else the app holds stays held. The
-     * other kinds have shown no such end and wait on. Called with [lock] held; once per link.
+     * other kinds have shown no such end and wait on. Called with [lock] held; one timer at a time.
      */
     private fun limitHold() {
         if (limitTimer != null || lastKind !in SELF_CONNECT_KINDS) return
@@ -433,6 +442,8 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
             kotlinx.coroutines.delay(left - left / 2)
             synchronized(lock) {
                 if (linkNumber != link) return@launch
+                // Held once more after a transfer that runs now: the limit is over then, it starts at once.
+                limitTimer = null
                 val held = heldKind ?: return@launch
                 rereadTimer?.cancel()
                 startHeld(held, "0x28 b8 bit 04 still set ${heldLimitMs / 1000} s after the link came: the connection setup starts, the watch ends a link without it; all else still waits")
@@ -619,6 +630,7 @@ class ConnectionSetup internal constructor(private val keepAlive: ConnectionKeep
         if (heldKind == null) return false
         val bit = heldSetupAfter(c) ?: return true
         val first = step == Step.WAIT_FIRST_28
+        if (first && !bit) busyAtLink = true
         heldAnswers++
         firstTimer?.cancel()
         rereadTimer?.cancel()

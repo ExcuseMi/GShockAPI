@@ -175,6 +175,15 @@ class WatchApi internal constructor(private val link: WatchLink) {
      */
     val setupOver: Boolean get() = link.connection.setup.isOver()
 
+    /** Whether the watch was busy when this link came ([org.avmedia.gshockapi.casio.ConnectionSetup.busyAtLink]). */
+    val busyAtLink: Boolean get() = link.connection.setup.busyAtLink
+
+    /** True while ordinary notifications wait for the connection setup: none has gone out on this link then. */
+    val notificationsHeld: Boolean get() = link.notifications.sender.setupPending()
+
+    /** True while an ordinary notification would wait: [notificationsHeld], a pause of the watch, or a transfer. */
+    val notificationsWait: Boolean get() = link.notifications.sender.waits()
+
     /** Waits up to [timeoutMs] in all for this watch's setup to be done (the library's steps idle, the watch's `47 01` in); false when it was not. */
     suspend fun awaitSetup(timeoutMs: Long = link.connection.setup.watchSetupWaitMs): Boolean =
         withTimeoutOrNull(timeoutMs) { link.connection.setup.awaitWatchSetup(timeoutMs) } ?: false
@@ -500,6 +509,10 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
                 override fun isLong(notification: AppNotification) =
                     AppNotificationIOFunctional.encodeNotificationPacket(notification).size > link.notifications.gate.chunkSize()
+
+                override suspend fun delete(ids: List<Int>): NotificationSender.Outcome =
+                    if (ids.isEmpty()) NotificationSender.Outcome.EMPTY
+                    else turn.send(*ids.map { frame(AppNotificationIOFunctional.encodeDeletePacket(it)) }.toTypedArray())
 
                 override suspend fun markRead(notification: AppNotification): NotificationSender.Outcome =
                     turn.send(frame(AppNotificationIOFunctional.encodeReadPacket(notification)))

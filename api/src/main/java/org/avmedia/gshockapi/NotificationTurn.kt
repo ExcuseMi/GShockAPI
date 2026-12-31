@@ -13,6 +13,9 @@ interface NotificationTurn {
     /** Whether [notification] takes more than one write, with the watch's 2 s between them. */
     fun isLong(notification: AppNotification): Boolean = false
 
+    /** The delete frames of [ids], back to back; one the watch does not have changes nothing. The first that fails ends them. */
+    suspend fun delete(ids: List<Int>): NotificationSender.Outcome
+
     /** [notification], which the watch has under its id, as read ([WatchApi.markAppNotificationRead]). */
     suspend fun markRead(notification: AppNotification): NotificationSender.Outcome
 }

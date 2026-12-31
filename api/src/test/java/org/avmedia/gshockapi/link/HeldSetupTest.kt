@@ -256,14 +256,14 @@ class HeldSetupTest {
     }
 
     /** A watch whose 0x28 keeps b8 bit 04 set until its read number [clearAt], answering the setup's reads. */
-    private fun busyWatch(link: WatchLink, gatt: FakeGatt, clearAt: Int = Int.MAX_VALUE, asks: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()) = answering(link, gatt) { _, f ->
+    private fun busyWatch(link: WatchLink, gatt: FakeGatt, clearAt: Int = Int.MAX_VALUE, manager: String = "0x39 00", asks: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()) = answering(link, gatt) { _, f ->
         when {
             f.size != 1 -> null
             f[0] == 0x28.toByte() -> "0x28 05 20 00 00 FA 00 00 %02X 00".format(if (asks.incrementAndGet() >= clearAt) 0 else 4)
             f[0] == 0x23.toByte() -> "0x23 43 41 53 49 4F"
             f[0] == 0x26.toByte() -> "0x26 00 00"
             f[0] == 0x20.toByte() -> "0x20 23 07"
-            f[0] == 0x39.toByte() -> "0x39 00"
+            f[0] == 0x39.toByte() -> manager
             else -> null
         }
     }
@@ -288,6 +288,51 @@ class HeldSetupTest {
         assertFalse(setup.isHeld())
         val after = gatt.writes().dropWhile { it != "w 23" }
         assertEquals(listOf("w 23", "w 23 43 41 53 49 4F", "w 26", "w 28", "w 20", "w 28", "w 39", "w 39 05"), after)
+    }
+
+    /** The two other values of a watch still busy at the limit: 39 04 is answered with itself, 39 02 (held by the app) with nothing. */
+    @Test fun theOtherAnswersOfAWatchStillBusyAtTheLimit(): Unit = runBlocking {
+        for ((key, manager, answer) in listOf(Triple("H24", "0x39 04", listOf("w 39 04")), Triple("H25", "0x39 02", emptyList()))) {
+            val gatt = FakeGatt()
+            val link = readyLink(links, key, gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+            val setup = link.connection.setup
+            setup.heldLimitMs = 300L
+            setup.timeWhenAsked = { false }
+            busyWatch(link, gatt, manager = manager)
+            setup.reset()
+            assertFalse(setup.busyAtLink)
+            link.dispatcher.onReceived(kind(14).removePrefix("0x"))
+            waitUntil("$manager: the setup's steps ended", 10_000) { setup.isEnded() }
+            assertTrue(setup.busyAtLink)
+            Thread.sleep(300)
+            assertEquals(manager, listOf("w 23", "w 23 43 41 53 49 4F", "w 26", "w 28", "w 20", "w 28", "w 39") + answer, gatt.writes().dropWhile { it != "w 23" })
+            assertFalse("over only with 47 01", setup.isOver())
+            setup.onWatchSetupDone()
+            assertTrue(setup.isOver())
+        }
+    }
+
+    /** The limit came during a transfer: the setup waits for its end and starts then, the bit still set. */
+    @Test fun theLimitDuringATransferStartsTheSetupAtItsEnd(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "H26", gatt).also { it.watchInfo.setNameAndModel("CASIO DW-H5600") }
+        val setup = link.connection.setup
+        var transfer = false
+        setup.busy = { transfer }
+        setup.heldLimitMs = 600L
+        busyWatch(link, gatt)
+        TestLog.clear()
+        setup.reset()
+        link.dispatcher.onReceived(kind(14).removePrefix("0x"))
+        waitUntil("held") { TestLog.recentEvents().any { it.contains("bit 04 set at the link") } }
+        transfer = true
+        waitUntil("the limit") { TestLog.recentEvents().any { it.contains("a transfer is active: it starts when the transfer ends") } }
+        Thread.sleep(200)
+        assertFalse("w 23" in gatt.writes())
+        transfer = false
+        setup.onTransferEnded()
+        waitUntil("the setup after the transfer") { "w 39 05" in gatt.writes() }
+        assertEquals("one setup", 1, gatt.writes().count { it == "w 23" })
     }
 
     /** The screen closed: the read halfway finds the bit clear and starts the setup, once. */

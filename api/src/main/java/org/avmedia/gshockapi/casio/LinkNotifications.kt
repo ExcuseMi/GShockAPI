@@ -154,6 +154,9 @@ class LinkNotificationSender internal constructor(
             !(link.state.value == org.avmedia.gshockapi.link.LinkState.READY && link.connection.setup.sinceLinkMs() >= setupLimitMs)
     }
 
+    /** Whether an ordinary text would wait now: for the setup ([setupPending]), a pause of the watch or a transfer. */
+    fun waits(): Boolean = setupPending() || !gate.allowed() || busy()
+
     /** The longest an ordinary text waits for the setup of a link that is up, counted from that link's start. */
     @Volatile var setupLimitMs = SETUP_LIMIT_MS
 
