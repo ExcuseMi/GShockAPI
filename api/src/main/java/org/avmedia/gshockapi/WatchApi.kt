@@ -450,6 +450,14 @@ class WatchApi internal constructor(private val link: WatchLink) {
     suspend fun sendNotificationFrame(notification: AppNotification, event: Int, flags: Int): NotificationSender.Outcome =
         queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(notification, event, flags)).awaitOrDrop()
 
+    /**
+     * Turns the watch's message icon off and leaves its list as it is: [notification], which the watch has under its id,
+     * goes out once more as changed (event 1), silent. Seen on a GBX-H5600 (12-31): the icon goes off for the whole list,
+     * unread ones too; for an id the watch does not have nothing happens.
+     */
+    suspend fun clearNotificationIcon(notification: AppNotification): NotificationSender.Outcome =
+        sendNotificationFrame(notification, event = 1, flags = 0)
+
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
         queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).awaitOrDrop()
