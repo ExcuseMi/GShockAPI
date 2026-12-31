@@ -200,12 +200,16 @@ object AppNotificationIOFunctional {
     fun encodeDeletePacket(id: Int): ByteArray = idBytes(id) + byteArrayOf(0x02) + ByteArray(25)
 
     fun encodeNotificationPacket(data: AppNotification): ByteArray =
+        encodeNotificationPacket(data, event = 0, flags = if (data.alert) 1 else 0)
+
+    /** The same frame with its own [event] (byte 4) and [flags] (byte 5): for finding out what the watch does with them. */
+    fun encodeNotificationPacket(data: AppNotification, event: Int, flags: Int): ByteArray =
         buildList {
             // Bytes 0-3: the notification id, low byte first (the watch keeps notifications in its list by id; every
             // frame had id 0). Byte 4: 0 = add (2 = delete). Byte 5: 1 = alert. Field meaning learned from Gadgetbridge's GBX-100 behaviour; unproven on the H5600.
             addAll(idBytes(data.id).toList())
-            add(0x00)
-            add(if (data.alert) 0x01 else 0x00)
+            add(event.toByte())
+            add(flags.toByte())
             add(data.type.value.toByte())
             addAll(data.timestamp.toByteArray(Charsets.US_ASCII).toList())
             // Each field cut to the watch's size for it (40, 40, 40 and 250 bytes on the GBX-H5600).

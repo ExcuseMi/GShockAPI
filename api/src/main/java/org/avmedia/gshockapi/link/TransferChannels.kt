@@ -1,5 +1,6 @@
 package org.avmedia.gshockapi.link
 
+import java.util.UUID
 import org.avmedia.gshockapi.casio.CasioConstants
 import org.avmedia.gshockapi.casio.ConnectionKeepAlive
 
@@ -9,7 +10,11 @@ import org.avmedia.gshockapi.casio.ConnectionKeepAlive
  * convoy first, then DRSP. [open] turns them on before the next transfer: DRSP first, then convoy; it does nothing while they
  * are on. Both run inside a transfer's job, so no other GATT operation of this link runs at the same time.
  */
-class TransferChannels internal constructor(private val gatt: () -> LinkGatt) {
+class TransferChannels internal constructor(
+    /** Turn the notifications of one characteristic on and off, on the link's own GATT. */
+    private val on: suspend (UUID) -> Boolean,
+    private val offNow: suspend (UUID) -> Boolean,
+) {
     /** Off, or not known to be on again: the next transfer turns them on. */
     @Volatile var off = false
         private set
@@ -25,9 +30,8 @@ class TransferChannels internal constructor(private val gatt: () -> LinkGatt) {
 
     internal suspend fun open(what: String): Boolean {
         if (!off) return true
-        val g = gatt()
-        val drsp = g.subscribe(CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID)
-        val convoy = g.subscribe(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
+        val drsp = on(CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID)
+        val convoy = on(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
         off = !(drsp && convoy)
         ConnectionKeepAlive.log("Link: transfer channels on for the $what" + if (off) " failed (0023 $drsp, 0024 $convoy)" else "")
         return !off
@@ -37,9 +41,8 @@ class TransferChannels internal constructor(private val gatt: () -> LinkGatt) {
         // First: a job that ends half way leaves them to be turned on by the next transfer.
         off = true
         closedOnThisLink = true
-        val g = gatt()
-        val convoy = g.unsubscribe(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
-        val drsp = g.unsubscribe(CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID)
+        val convoy = offNow(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
+        val drsp = offNow(CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID)
         ConnectionKeepAlive.log("Link: transfer channels off after the $what" + if (convoy && drsp) "" else " failed (0024 $convoy, 0023 $drsp)")
         return convoy && drsp
     }

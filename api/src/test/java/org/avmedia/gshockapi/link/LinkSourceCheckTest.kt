@@ -36,10 +36,10 @@ class LinkSourceCheckTest {
         only("a transport write", Regex("""\btransport\.write\("""), setOf("WatchQueue.kt", "SingleWatchLink.kt"))
 
     @Test fun onlyTheLinkWritesToItsGatt() =
-        only("a GATT write or subscription", Regex("""\bgatt\.(write|subscribe)\(|\bg\.subscribe\("""), setOf("WatchLink.kt"))
+        only("a GATT write or subscription", Regex("""\bgatt\.(write|subscribe|unsubscribe)\(|\bg\.subscribe\("""), setOf("WatchLink.kt"))
 
     @Test fun onlyTheLinksGattReachesTheManager() =
-        only("a manager write or subscription", Regex("""\b(manager|bleManager)\??\.(writeChecked|writeAndWait|write|subscribe)\("""), setOf("Connection.kt"))
+        only("a manager write or subscription", Regex("""\b(manager|bleManager)\??\.(writeChecked|writeAndWait|write|subscribe|unsubscribe)\("""), setOf("Connection.kt"))
 
     /** The LifeLog, workout and tide transfers write only from their own job (its outbox and post), never as loose commands. */
     @Test fun theTransfersWriteOnlyFromTheirJob() {

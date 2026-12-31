@@ -446,6 +446,10 @@ class WatchApi internal constructor(private val link: WatchLink) {
     fun onWatchNotificationSignals(onStart: (watch: String) -> Unit, onLinkEnded: (watch: String) -> Unit) =
         onNotificationSignals({ onStart(watchId()) }, { onLinkEnded(watchId()) })
 
+    /** [notification] as it is (its id, 0 too) with the frame's own [event] and [flags] bytes; for tests on the watch only. */
+    suspend fun sendNotificationFrame(notification: AppNotification, event: Int, flags: Int): NotificationSender.Outcome =
+        queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(notification, event, flags)).awaitOrDrop()
+
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
         queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id)).awaitOrDrop()

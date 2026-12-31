@@ -131,7 +131,7 @@ class WatchLink internal constructor(
     val transfers: LinkTransfers = LinkTransfers(this)
 
     /** The two data channels of a transfer: off after one that ended with the full close, on before the next. */
-    val transferChannels: TransferChannels = TransferChannels { this.gatt }
+    val transferChannels: TransferChannels = TransferChannels({ this.gatt.subscribe(it) }, { this.gatt.unsubscribe(it) })
 
     /** The phone's ask for the short connection interval at the points of a transfer (the watch takes it back itself). */
     val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt })
