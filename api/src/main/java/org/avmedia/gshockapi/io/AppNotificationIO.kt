@@ -202,6 +202,9 @@ object AppNotificationIOFunctional {
     fun encodeNotificationPacket(data: AppNotification): ByteArray =
         encodeNotificationPacket(data, event = 0, flags = if (data.alert) 1 else 0)
 
+    /** [data], on the watch under its id, as changed and silent: the watch marks it as read and keeps it. */
+    fun encodeReadPacket(data: AppNotification): ByteArray = encodeNotificationPacket(data, event = 1, flags = 0)
+
     /** The same frame with its own [event] (byte 4) and [flags] (byte 5): for finding out what the watch does with them. */
     fun encodeNotificationPacket(data: AppNotification, event: Int, flags: Int): ByteArray =
         buildList {

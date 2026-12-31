@@ -456,7 +456,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
      * any one is unread; for an id the watch does not have nothing happens.
      */
     suspend fun markAppNotificationRead(notification: AppNotification): NotificationSender.Outcome =
-        sendNotificationFrame(notification, event = 1, flags = 0)
+        queueFrame(AppNotificationIOFunctional.encodeReadPacket(notification)).awaitOrDrop()
 
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
