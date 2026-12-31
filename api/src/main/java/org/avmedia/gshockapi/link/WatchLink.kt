@@ -224,7 +224,10 @@ class WatchLink internal constructor(
         connection.setup.busy = { transfers.busy }
         connection.setup.afterSetup = { transfers.workouts.onSetupDone(it) }
         // The setup is over on this link (47 01, done on a kind without it, or ended by the step watchdog): its hold ends.
-        connection.setup.onSetupOver = { setupLink -> endSetupHold(setupLink = setupLink) }
+        connection.setup.onSetupOver = { setupLink ->
+            endSetupHold(setupLink = setupLink)
+            if (setupLink == connection.setup.linkNumber) runCatching { notifications.onSetupOver?.invoke() }
+        }
         // A new setup asks for the button info again: an answer of the last connection is not this one's.
         connection.setup.onReset = { button.forgetAnswer() }
         // Whether the end of the setup writes the time: the app's choice for this watch and kind.

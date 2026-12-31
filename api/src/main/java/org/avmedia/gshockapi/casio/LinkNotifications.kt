@@ -25,6 +25,9 @@ class LinkNotifications internal constructor(link: org.avmedia.gshockapi.link.Wa
     /** Called when this link ended: what was sent on it is no longer on the watch. */
     @Volatile var onLinkEnded: (() -> Unit)? = null
 
+    /** Called when the connection setup of this link is over: its start command (`3D 01`) comes now, on some kinds of link never. */
+    @Volatile var onSetupOver: (() -> Unit)? = null
+
     /**
      * The link ended. The GBX-H5600 keeps its notification list only while the link lasts (its own app sends the
      * current notifications again after every new link), so the count of what this link carried is said once here.

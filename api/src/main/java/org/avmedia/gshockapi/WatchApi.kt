@@ -447,9 +447,12 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /**
      * What the app does for this watch's notification list: [onStart] at each start command of the watch (`3D 00`, `01`,
-     * `02`: it sends again what is not on the watch), [onLinkEnded] when the link ended (nothing is on the watch then).
+     * `02`: it sends again what is not on the watch), [onLinkEnded] when the link ended (nothing is on the watch then),
+     * [onSetupOver] when the connection setup of a link is over (it may come more than once): on a link of kind 0 the watch
+     * says neither `47 01` nor a start command after it.
      */
-    fun onNotificationSignals(onStart: () -> Unit, onLinkEnded: () -> Unit) {
+    fun onNotificationSignals(onStart: () -> Unit, onLinkEnded: () -> Unit, onSetupOver: () -> Unit = {}) {
+        link.notifications.onSetupOver = onSetupOver
         link.notifications.gate.onStart = { onStart() }
         link.notifications.onLinkEnded = onLinkEnded
     }
@@ -458,8 +461,8 @@ class WatchApi internal constructor(private val link: WatchLink) {
      * [onNotificationSignals] that is told the watch: this watch's address when it is known (else its link's key), read
      * when the signal comes. The app's one handler for every watch, the single-watch link's too.
      */
-    fun onWatchNotificationSignals(onStart: (watch: String) -> Unit, onLinkEnded: (watch: String) -> Unit) =
-        onNotificationSignals({ onStart(watchId()) }, { onLinkEnded(watchId()) })
+    fun onWatchNotificationSignals(onStart: (watch: String) -> Unit, onLinkEnded: (watch: String) -> Unit, onSetupOver: (watch: String) -> Unit = {}) =
+        onNotificationSignals({ onStart(watchId()) }, { onLinkEnded(watchId()) }, { onSetupOver(watchId()) })
 
     /** [notification] as it is (its id, 0 too) with the frame's own [event] and [flags] bytes; for tests on the watch only. */
     suspend fun sendNotificationFrame(notification: AppNotification, event: Int, flags: Int): NotificationSender.Outcome =

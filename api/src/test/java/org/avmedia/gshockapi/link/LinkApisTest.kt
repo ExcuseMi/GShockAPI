@@ -182,7 +182,7 @@ class LinkApisTest {
         val signals = CopyOnWriteArrayList<String>()
         for (l in listOf(a, b)) {
             l.api.keepWorkouts { watch, s -> stored += watch to s.slot; true }
-            l.api.onWatchNotificationSignals({ signals += "start $it" }, { signals += "ended $it" })
+            l.api.onWatchNotificationSignals({ signals += "start $it" }, { signals += "ended $it" }, { signals += "setup over $it" })
         }
         fun session(slot: Int) = WorkoutSession(slot, 1, "run", null, null, 0, false, 1, WorkoutSummary(), emptyList(), emptyList())
         assertTrue(a.transfers.workouts.sink!!(session(1)))
@@ -193,6 +193,9 @@ class LinkApisTest {
         b.onGattLost()
         waitUntil("both signals") { signals.size >= 2 }
         assertEquals(listOf("start $A", "ended $B"), signals.toList())
+        // A's setup is over.
+        a.connection.setup.onWatchSetupDone()
+        assertEquals("setup over $A", signals.last())
         // A link whose address is not set yet: its key.
         val c = readyLink(links, "AB:00:00:00:00:03", FakeGatt())
         c.api.keepWorkouts { watch, _ -> stored += watch to 3; true }
