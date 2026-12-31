@@ -43,6 +43,9 @@ interface LinkGatt : WatchTransport {
     /** Turns notifications on for [characteristic]; returns when the descriptor write result came, false when it failed. */
     suspend fun subscribe(characteristic: UUID): Boolean = true
 
+    /** Turns notifications off for [characteristic] until the next [subscribe]; false when the descriptor write failed. */
+    suspend fun unsubscribe(characteristic: UUID): Boolean = false
+
     /** Whether this connection has the service of [handle]: null while its services are not known (or a fake does not say). */
     fun serviceFound(handle: GetSetMode): Boolean? = null
 
@@ -127,6 +130,9 @@ class WatchLink internal constructor(
     /** This link's LifeLog and workout transfers: what runs, waits or failed on them is this watch's alone. */
     val transfers: LinkTransfers = LinkTransfers(this)
 
+    /** The two data channels of a transfer: off after one that ended with the full close, on before the next. */
+    val transferChannels: TransferChannels = TransferChannels { this.gatt }
+
     /** The phone's ask for the short connection interval at the points of a transfer (the watch takes it back itself). */
     val speed: TransferLinkSpeed = TransferLinkSpeed({ this.gatt })
 
@@ -153,6 +159,8 @@ class WatchLink internal constructor(
             return
         }
         if (idle.askedSince(burst.startedMs + burst.durationMs)) return
+        // The transfer was closed with its own ask; a write on convoy now would open it again.
+        if (transferChannels.off) return
         if (LinkSpeedHold.LIFELOG_READ in works && !transfers.lifeLog.lastReadDone) {
             ConnectionKeepAlive.log("Link: idle shape not asked after the ${burst.what}: its LifeLog read did not end with END")
             return
@@ -191,7 +199,7 @@ class WatchLink internal constructor(
         if (!watchInfo.info.hasStepCounter || intervalMs <= TransferLinkSpeed.SHORT_MS) return
         val shape = org.avmedia.gshockapi.io.TransferEndLink.wanted() ?: return
         if (shape.matches(intervalMs, latency)) return
-        if (transfers.busy || fast.held) return
+        if (transfers.busy || fast.held || transferChannels.off) return
         if (idle.askedSince(nowMs - idleReaskMs)) return
         if (!idle.takeFallback()) return
         val what = String.format(java.util.Locale.US, "watch's idle report (%.0f ms, latency %d)", intervalMs, latency)
@@ -443,6 +451,7 @@ class WatchLink internal constructor(
     private fun setupJob(): Deferred<JobOutcome<Unit>> = jobs.linkUp {
         // A new link: no answer of the last one is given again.
         rawSettings.forgetAnswers()
+        transferChannels.newLink()
         fast.hold(LinkSpeedHold.CONNECTION_SETUP) {
             val g = gatt
             val failed = mutableListOf<UUID>()

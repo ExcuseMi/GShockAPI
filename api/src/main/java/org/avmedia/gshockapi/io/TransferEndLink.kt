@@ -63,6 +63,18 @@ data class LinkIdleShape(val minInterval: Int, val maxInterval: Int, val latency
 object TransferEndLink {
     @Volatile var shape: () -> LinkIdleShape = { LinkIdleShape.DEFAULT }
 
+    /** How the app wants its transfers to end, asked at the start of each one. */
+    @Volatile var ending: () -> LifeLogEnding = { H5600LifeLogSync.ENDING }
+
+    /** A read after [LifeLogEnding.CLOSE_AND_OFF] on the same link got nothing: ECHO for the rest of this process. */
+    @Volatile internal var closeGivenUp = false
+
+    /** The ending of a transfer that starts now. */
+    fun endingNow(): LifeLogEnding {
+        val asked = runCatching { ending() }.getOrElse { H5600LifeLogSync.ENDING }
+        return if (closeGivenUp && asked == LifeLogEnding.CLOSE_AND_OFF) LifeLogEnding.ECHO else asked
+    }
+
     /**
      * The shape to ask now, checked; one log line says what is asked after [what] and whether it is the default.
      * [onAsked] hears the shape asked and its source ("default", "set", ...).

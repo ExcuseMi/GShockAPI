@@ -20,7 +20,7 @@ data class H5600Write(
  * How a LifeLog transfer ends when the watch sends END (`04 2E`). [CLOSE]: no echo; the job runs the close sequence
  * (kind-4 query, its reply, the long interval, its reply). [ECHO]: END is echoed, as up to 0.1.208.
  */
-enum class LifeLogEnding { ECHO, CLOSE }
+enum class LifeLogEnding { ECHO, CLOSE, CLOSE_AND_OFF }
 
 /** What an attempt that ended without END (not ready, stalled, timed out) sends the watch. */
 enum class FailedAttemptEnd {
@@ -165,6 +165,8 @@ class H5600LifeLogSync(val ending: LifeLogEnding = ENDING) {
          * the close sequence (0.1.210 to 0.1.212) no second read on the same link got data (17 of 17 attempts: handshake
          * ok, 0 packets), and the watch still hung up about a minute after each read. With the END echo (up to 0.1.208)
          * a second read on the same link worked (10 of 10 retries after a stall, a read 43 s after another).
+         * [LifeLogEnding.CLOSE_AND_OFF] adds what those versions left out ([org.avmedia.gshockapi.link.TransferChannels]);
+         * an app asks for it with [TransferEndLink.ending].
          */
         val ENDING: LifeLogEnding = LifeLogEnding.ECHO
 

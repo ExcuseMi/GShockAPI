@@ -44,6 +44,8 @@ object Connection {
 
         override suspend fun subscribe(characteristic: UUID): Boolean = bleManager?.subscribe(characteristic) == true
 
+        override suspend fun unsubscribe(characteristic: UUID): Boolean = bleManager?.unsubscribe(characteristic) == true
+
         override fun serviceFound(handle: GetSetMode): Boolean? {
             val m = bleManager ?: return null
             return if (m.servicesKnown()) m.isServiceSupported(handle) else null
@@ -164,6 +166,8 @@ object Connection {
         override fun notifiable(): List<UUID> = manager()?.notifiable().orEmpty()
 
         override suspend fun subscribe(characteristic: UUID): Boolean = manager()?.subscribe(characteristic) == true
+
+        override suspend fun unsubscribe(characteristic: UUID): Boolean = manager()?.unsubscribe(characteristic) == true
 
         override fun serviceFound(handle: GetSetMode): Boolean? {
             val m = manager() ?: return null

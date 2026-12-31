@@ -67,6 +67,9 @@ data class StepCounterData(
         /** The watch answered busy (reason 4) from the first poll. */
         const val NEXT_LINK_BUSY = "the watch is busy"
 
+        /** The read got nothing on a link whose last transfer was closed with its channels off: a new link reads again. */
+        const val NEXT_LINK_CLOSED = "the watch sent nothing after the last transfer was closed"
+
         /** The link ended while the read waited for the watch's setup. */
         const val NEXT_LINK_DROPPED = "the link dropped"
 

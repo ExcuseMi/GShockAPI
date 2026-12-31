@@ -294,7 +294,17 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         }
         // In a job on the link: it gives way to a tap, a notification or a command after each block chain.
         if (job != null) return transfer(script ?: JobWorkoutLink(job)).run()
-        return when (val out = link.transfer("workout read", JOB_DEADLINE_MS, quiet = true) { transfer(script ?: JobWorkoutLink(this)).run() }.await()) {
+        return when (val out = link.transfer("workout read", JOB_DEADLINE_MS, quiet = true) {
+            link.transferChannels.open("workout read")
+            val own = JobWorkoutLink(this)
+            transfer(script ?: own).run().also {
+                // Its close sequence ran in the transfer; a read that failed leaves the channels on.
+                if (it.error == null && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
+                    own.written()
+                    link.transferChannels.close("workout read")
+                }
+            }
+        }.await()) {
             is JobOutcome.Done -> out.value
             is JobOutcome.Failed -> WorkoutRunResult(0, "The workout read ended: ${out.detail}")
         }

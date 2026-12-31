@@ -37,7 +37,7 @@ class H5600TideSender internal constructor(private val link: WatchLink) {
         try {
             // Its own job on the link (one transfer at a time): it gives way to more urgent jobs between pieces. The watch's
             // messages are ours only once the job holds the link.
-            return when (val out = link.transfer("tide transfer", JOB_DEADLINE_MS) { inbox = channel; TideTransfer(script ?: JobWorkoutLink(this), channel).run(record).error }.await()) {
+            return when (val out = link.transfer("tide transfer", JOB_DEADLINE_MS) { link.transferChannels.open("tide transfer"); inbox = channel; TideTransfer(script ?: JobWorkoutLink(this), channel).run(record).error }.await()) {
                 is JobOutcome.Done -> out.value
                 is JobOutcome.Failed -> "The tide transfer ended: ${out.detail}"
             }

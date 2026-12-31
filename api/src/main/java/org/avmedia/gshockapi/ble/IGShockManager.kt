@@ -121,6 +121,9 @@ interface GShock {
     /** Turns notifications on for one characteristic; true when the descriptor write result came. Called by the link's setup job only. */
     suspend fun subscribe(characteristic: UUID): Boolean = false
 
+    /** Turns notifications off for one characteristic; true when the descriptor write result came. The next [subscribe] turns them on again. */
+    suspend fun unsubscribe(characteristic: UUID): Boolean = false
+
     /** Asks Android for the short connection interval ([fast]) or the power-saving one; false when it could not be asked. */
     fun requestConnectionSpeed(fast: Boolean): Boolean = false
 
@@ -371,6 +374,22 @@ private class GShockManagerImpl(
             if (!ok) subscriptions.release(characteristic)
         }
         return ok
+    }
+
+    override suspend fun unsubscribe(characteristic: UUID): Boolean {
+        val char = notifiableChars[characteristic] ?: return false
+        // Before the write: whatever comes of it, the next subscribe writes the descriptor again.
+        subscriptions.release(characteristic)
+        val done = CompletableDeferred<Boolean>()
+        disableNotifications(char)
+            .fail { _, status ->
+                Timber.d("Failed to disable notifications for $characteristic: $status")
+                done.complete(false)
+            }
+            .done { done.complete(true) }
+            .invalid { done.complete(false) }
+            .enqueue()
+        return withTimeoutOrNull(CommandTable.REQUEST_TIMEOUT_MS) { done.await() } ?: false
     }
 
     @SuppressLint("MissingPermission")

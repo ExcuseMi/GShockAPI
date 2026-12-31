@@ -17,6 +17,8 @@ import org.avmedia.gshockapi.casio.singleSetup
 import org.avmedia.gshockapi.log.TestLog
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -37,7 +39,36 @@ private class ClosingWatch(
     private val ownSeven: Boolean = false,
     private val stall: Boolean = false,
     private val preparing: Boolean = false,
-) : WatchTransport {
+    /** With its channels off nothing it sends arrives, as on a real link. */
+    private val silentAfterClose: Boolean = false,
+) : org.avmedia.gshockapi.link.LinkGatt {
+    private val on = java.util.concurrent.ConcurrentHashMap.newKeySet<java.util.UUID>().apply {
+        add(CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID)
+        add(CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID)
+    }
+    @Volatile var closed = false
+
+    private fun name(c: java.util.UUID) = c.toString().substring(4, 8)
+
+    override suspend fun subscribe(characteristic: java.util.UUID): Boolean {
+        writes += "ON " + name(characteristic)
+        on += characteristic
+        return true
+    }
+
+    override suspend fun unsubscribe(characteristic: java.util.UUID): Boolean {
+        writes += "OFF " + name(characteristic)
+        on -= characteristic
+        closed = true
+        return true
+    }
+
+    /** The next transfer starts from the first block again. */
+    fun again() {
+        sixSeen = 0; done = 0; sevenSent = false; endSent = false; polls = 0
+        writes.clear()
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val writes = CopyOnWriteArrayList<String>()
     @Volatile private var sixSeen = 0
@@ -60,9 +91,13 @@ private class ClosingWatch(
         if (H5600HealthIO.isAwaitingSetupReply()) H5600HealthIO.onStatus(hex(bytes))
     }
 
-    private fun convoy(vararg b: Int) = H5600HealthIO.onConvoy(hex(b.toList()))
+    private fun convoy(vararg b: Int) {
+        if (CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID in on && !(silentAfterClose && closed)) H5600HealthIO.onConvoy(hex(b.toList()))
+    }
 
-    private fun drsp(vararg b: Int) = H5600HealthIO.onDrsp(hex(b.toList()))
+    private fun drsp(vararg b: Int) {
+        if (CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID in on && !(silentAfterClose && closed)) H5600HealthIO.onDrsp(hex(b.toList()))
+    }
 
     private fun announce(n: Int) = later { drsp(0x00, 0x2E, n, 19, 0, 0) }
 
@@ -130,6 +165,7 @@ class LifeLogCloseTest {
     @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
     private val savedQueue = WatchLink.queue
+    private val savedGatt = WatchLink.link.gatt
     private val reader get() = WatchLink.transfers.lifeLog
     private val saved = listOf(reader.stallMs, reader.closeReplyMs, reader.ackResendMs, reader.retryPauseMs)
 
@@ -158,7 +194,11 @@ class LifeLogCloseTest {
         reader.closeReplyMs = saved[1]
         reader.ackResendMs = saved[2]
         reader.retryPauseMs = saved[3]
-        reader.ending = H5600LifeLogSync.ENDING
+        reader.ending = null
+        TransferEndLink.closeGivenUp = false
+        TransferEndLink.ending = { H5600LifeLogSync.ENDING }
+        WatchLink.link.transferChannels.newLink()
+        WatchLink.link.gatt = savedGatt
         WatchLink.queue = savedQueue
         singleSetup.reset()
     }
@@ -313,5 +353,74 @@ class LifeLogCloseTest {
         val w = watch.writes.toList()
         assertEquals("one poll only: $w", 1, w.count { it == "C:00 00 00" })
         assertEquals(w.toString(), listOf(query, longInterval), afterEnd(watch))
+    }
+
+    /** Two reads on the same link: [WatchLink.link] talks to [watch] for its channels too. */
+    private fun fullClose(watch: ClosingWatch) {
+        reader.ending = null
+        TransferEndLink.ending = { LifeLogEnding.CLOSE_AND_OFF }
+        WatchLink.link.transferChannels.newLink()
+        WatchLink.link.gatt = watch
+    }
+
+    private val off = listOf("OFF 0024", "OFF 0023")
+    private val on = listOf("ON 0023", "ON 0024")
+
+    @Test fun theFullCloseTurnsTheChannelsOffLastConvoyFirst() {
+        val watch = ClosingWatch().also(::fullClose)
+        val data = read(watch)
+        assertNull(data.atNextLink)
+        assertTrue("the channels were on already: ${watch.writes}", watch.writes.none { it.startsWith("ON ") })
+        assertEquals(watch.writes.toString(), listOf(query, longInterval) + off, afterEnd(watch))
+        assertTrue(WatchLink.link.transferChannels.off)
+    }
+
+    @Test fun theNextReadOnTheSameLinkTurnsThemOnBeforeItsFirstFrameAndGetsItsData() {
+        val watch = ClosingWatch().also(::fullClose)
+        read(watch)
+        watch.again()
+        val data = read(watch)
+        assertNull(data.atNextLink)
+        assertEquals(watch.writes.toString(), on, watch.writes.take(2))
+        assertTrue("the read ended with END", reader.lastReadDone)
+        assertEquals(watch.writes.toString(), listOf(query, longInterval) + off, afterEnd(watch))
+        assertFalse(TransferEndLink.closeGivenUp)
+    }
+
+    @Test fun aReadThatGetsNothingAfterAFullCloseIsForTheNextLinkAndEndsTheTry() {
+        reader.stallMs = 300
+        val ready = reader.readyWaitMs
+        reader.readyWaitMs = 600
+        try {
+            val watch = ClosingWatch(silentAfterClose = true).also(::fullClose)
+            read(watch)
+            watch.again()
+            assertEquals(org.avmedia.gshockapi.model.StepCounterData.NEXT_LINK_CLOSED, read(watch).atNextLink)
+            assertEquals("END is echoed from now on", LifeLogEnding.ECHO, TransferEndLink.endingNow())
+        } finally {
+            reader.readyWaitMs = ready
+        }
+    }
+
+    @Test fun aFirstReadThatFailsIsNotTakenAsTheClosesFault() {
+        reader.stallMs = 300
+        val watch = ClosingWatch(stall = true).also(::fullClose)
+        assertNull(read(watch).atNextLink)
+        assertFalse(TransferEndLink.closeGivenUp)
+    }
+
+    @Test fun aWatchThatDoesNotAnswerTheCloseKeepsItsChannels() {
+        val watch = ClosingWatch(answerClose = false).also(::fullClose)
+        read(watch)
+        assertEquals(listOf(query, endEcho), afterEnd(watch))
+        assertFalse(WatchLink.link.transferChannels.off)
+    }
+
+    @Test fun theOldEndingTouchesNoChannel() {
+        val watch = ClosingWatch().also(::fullClose)
+        TransferEndLink.ending = { LifeLogEnding.ECHO }
+        read(watch)
+        assertEquals(listOf(endEcho), afterEnd(watch))
+        assertTrue(watch.writes.toString(), watch.writes.none { it.startsWith("ON ") || it.startsWith("OFF ") })
     }
 }
