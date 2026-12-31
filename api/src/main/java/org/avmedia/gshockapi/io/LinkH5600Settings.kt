@@ -120,12 +120,12 @@ class LinkH5600Settings internal constructor(private val link: WatchLink) {
 
     suspend fun getSoundPacketHex(): String = readChecked(SOUND_MODE_CODE).toHex()
 
-    suspend fun getSoundMode(): SoundMode? = SoundMode.fromCode(readChecked(SOUND_MODE_CODE)[1])
+    suspend fun getSoundMode(): SoundMode? = SoundMode.fromCode(readChecked(SOUND_MODE_CODE)[1] and 0x0F)
 
     /** Sets the mode (no write if already equal). Returns the mode the watch had before. */
     suspend fun setSoundMode(mode: SoundMode): SoundMode? =
-        modifyChecked(SOUND_MODE_CODE, setOf(1)) { p -> p.also { it[1] = mode.code } }
-            .let { SoundMode.fromCode(it[1]) }
+        modifyChecked(SOUND_MODE_CODE, setOf(1)) { p -> p.also { it[1] = (it[1] and 0xF0) or mode.code } }
+            .let { SoundMode.fromCode(it[1] and 0x0F) }
             .also { if (it == mode) Timber.i("Sound mode already $mode, not writing") }
 
     // ---- Watch face (0x51) ----

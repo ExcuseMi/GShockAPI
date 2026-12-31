@@ -59,6 +59,17 @@ class H5600DataFileTest {
         assertTrue((file.settings.keys - file.capabilities).isEmpty())
     }
 
+    @Test fun theButtonToneAndVibrationAreBits2And3OfByte12() {
+        val f = basic(flags = 0b0110_0011, light = 0x03)
+        for ((key, mask) in listOf(Keys.BUTTON_TONE to 0x04, Keys.BUTTON_VIBRATION to 0x08)) {
+            assertEquals(false, dec(key, f))
+            val on = enc(key, f, true)!!
+            assertArrayEquals(f.copyOf().also { it[12] = (it[12].toInt() or mask).toByte() }, on)
+            assertEquals(true, dec(key, on))
+            assertArrayEquals(f, enc(key, on, false))
+        }
+    }
+
     @Test fun autoLightAndDurationMatchTheLightCodec() {
         for (light in listOf(0x00, 0x04, 0x05, 0xF1)) {
             val f = basic(light = light)

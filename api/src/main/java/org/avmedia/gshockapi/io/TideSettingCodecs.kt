@@ -116,12 +116,16 @@ object TideUserPointCodec {
         return p.takeIf { valid(it) }
     }
 
-    /** The frame with the 15 value bytes replaced; bytes beyond them stay. */
+    /** The frame with the 15 value bytes replaced; bytes beyond them, and of the last one all bits but summer time, stay. */
     fun withPoint(frame: ByteArray, point: Int, p: Point): ByteArray? {
         if (point !in 1..POINTS || frame.size < VALUE_AT + VALUE_SIZE) return null
         if (frame[0] != TideSettingCodec.CODE.toByte() || frame[1] != unit(point).toByte()) return null
         val value = encode(p) ?: return null
-        return frame.copyOf().also { value.copyInto(it, VALUE_AT) }
+        val last = VALUE_AT + VALUE_SIZE - 1
+        return frame.copyOf().also {
+            value.copyInto(it, VALUE_AT)
+            it[last] = ((frame[last].toInt() and 1.inv()) or value.last().toInt()).toByte()
+        }
     }
 
     val TOUCHED: Set<Int> = (VALUE_AT until VALUE_AT + VALUE_SIZE).toSet()

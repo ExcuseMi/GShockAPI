@@ -135,6 +135,9 @@ object SettingsIOFunctional {
             settings
         }
 
+    /** The H5600 family keeps the button tone only in byte 12, as [decode] reads it; bit 0x02 of byte 1 is not known there. */
+    private fun toneInByte12(info: WatchInfo.ModelInfo, size: Int): Boolean = info.vibrate && size == 17
+
     /**
      * Pure encoder: Converts Settings model to byte array.
      *
@@ -159,7 +162,7 @@ object SettingsIOFunctional {
 
         // Button tone and vibration settings
         if (settings.get("buttonTone") == false) {
-            arr[1] = (arr[1] or MASK_BUTTON_TONE_OFF.toByte())
+            if (!toneInByte12(info, size)) arr[1] = (arr[1] or MASK_BUTTON_TONE_OFF.toByte())
             if (size == 17) {
                 arr[12] = (arr[12] and SOUND_ONLY.inv().toByte())
             }
@@ -266,7 +269,7 @@ object SettingsIOFunctional {
             text("timeFormat")?.let { flag(1, MASK_24_HOURS, it == "24h") }
         }
         bool("buttonTone")?.let { on ->
-            flag(1, MASK_BUTTON_TONE_OFF, !on)
+            if (!toneInByte12(info, out.size)) flag(1, MASK_BUTTON_TONE_OFF, !on)
             if (extended) flag(12, SOUND_ONLY, on)
         }
         if (extended) {

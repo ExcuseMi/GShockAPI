@@ -176,6 +176,9 @@ object Keys {
     /** The button tone (the operation sound) on or off. */
     val BUTTON_TONE = Key.of<Boolean>("sound.button_tone")
 
+    /** A short vibration at every button press on or off (H5600 family, 0x13 byte 12 bit 0x08). */
+    val BUTTON_VIBRATION = Key.of<Boolean>("sound.button_vibration")
+
     /** The watch's own scheduled time adjustment (it connects to sync the time) on or off. */
     val TIME_ADJUSTMENT = Key.of<Boolean>("time.adjustment")
 

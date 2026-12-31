@@ -110,6 +110,12 @@ class H5600SettingsTest {
         Oracle(Keys.STEP_REMINDER, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.stepReminder }, { f, v -> BasicHealthFieldsCodec.withStepReminder(f, v as Boolean) }, basics, listOf(true, false)),
         Oracle(Keys.HOURLY_SIGNAL, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x20 != 0 } },
             { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x20 else f[12].toInt() and 0x20.inv()).toByte() } } }, basics, listOf(true, false)),
+        // Button tone: bit 0x04 of the same byte; byte 1 stays as it is.
+        Oracle(Keys.BUTTON_TONE, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x04 != 0 } },
+            { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x04 else f[12].toInt() and 0x04.inv()).toByte() } } }, basics, listOf(true, false)),
+        // Button vibration: bit 0x08 of the same byte; byte 1 stays as it is.
+        Oracle(Keys.BUTTON_VIBRATION, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x08 != 0 } },
+            { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x08 else f[12].toInt() and 0x08.inv()).toByte() } } }, basics, listOf(true, false)),
         // Wear detection: bit 0x40 of the same byte as the hourly signal, read and written only while the basic settings are readable.
         Oracle(Keys.WEAR_DETECTION, BasicHealthFieldsCodec.FLAGS_BYTES, { f -> BasicHealthFieldsCodec.parse(f)?.let { f[12].toInt() and 0x40 != 0 } },
             { f, v -> BasicHealthFieldsCodec.parse(f)?.let { f.copyOf().also { o -> o[12] = (if (v as Boolean) f[12].toInt() or 0x40 else f[12].toInt() and 0x40.inv()).toByte() } } },
