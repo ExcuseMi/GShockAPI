@@ -326,8 +326,9 @@ class LinkSpeedHold internal constructor(
 
         /**
          * The same for a page a person opened ([personLooks]): its second read asks. The first never does: one read
-         * back after a tap is over before a switch, and a page's row of 11 is back at 2 to 3 s where it was 2.4 s
-         * on a short link and 7 to 9 s on the idle one.
+         * back after a tap is over before a switch. The switch comes 6 events after the ask: about 2 s on an idle
+         * link of 300 ms, latency 0, and 7 s on the watch's own 390 ms, latency 2, where a page's row of 11 ends at
+         * about the same time as without the ask.
          */
         const val PAGE_ROW = 1
 
