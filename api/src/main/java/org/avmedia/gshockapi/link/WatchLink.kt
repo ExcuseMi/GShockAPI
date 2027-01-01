@@ -532,6 +532,8 @@ class WatchLink internal constructor(
     /** A notification of this link's watch: a read that waits may take it as its answer. */
     fun onNotification(characteristic: UUID, bytes: ByteArray) {
         connection.setup.onFrame()
+        if (characteristic == org.avmedia.gshockapi.casio.CasioConstants.CASIO_DATA_REQUEST_CHARACTERISTIC_UUID ||
+            characteristic == org.avmedia.gshockapi.casio.CasioConstants.CASIO_CONVOY_CHARACTERISTIC_UUID) jobs.onBulkFrame()
         frames.onNotification(characteristic, bytes)
     }
 

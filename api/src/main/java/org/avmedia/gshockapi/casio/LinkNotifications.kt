@@ -52,6 +52,13 @@ class LinkNotificationGate internal constructor() {
 
         /** Commands that start it: by the user, woke up, receiving again. */
         private val STARTED = setOf(0x00, 0x01, 0x02)
+
+        /** Each command in words, for the log. */
+        private val SAYS = mapOf(
+            0x00 to "starts them: switched on", 0x01 to "starts them: it woke up", 0x02 to "starts them again after a pause",
+            0x10 to "pauses them for a data transfer: every text and call waits", 0x11 to "pauses them for a setting: every text and call waits",
+            0x12 to "pauses them for an activity: every text and call waits", 0x20 to "stops them: every text and call waits",
+        )
     }
 
     @Volatile private var command = -1
@@ -79,7 +86,10 @@ class LinkNotificationGate internal constructor() {
     fun onManager(data: String) {
         val b = parseNotificationHex(data)
         val value = (b.getOrNull(1)?.toInt() ?: return) and 0xFF
-        if (value in STARTED || value in STOPPED) command = value
+        if (value in STARTED || value in STOPPED) {
+            if (value != command) ConnectionKeepAlive.log("notifications: the watch ${SAYS[value]} (3D %02X)".format(value))
+            command = value
+        }
         if (value in STARTED) runCatching { onStart?.invoke(value) }
     }
 
@@ -130,18 +140,27 @@ class LinkNotificationSender internal constructor(
      */
     private fun settle(more: Boolean): Long = org.avmedia.gshockapi.link.JobSpec.COMMAND_SETTLE_MS + if (more) spacingMs else 0L
 
+    /** Whether a text is still wanted; [begun] is told right before its first write: from then on the watch may have it. */
+    private class Wanted(private val still: () -> Boolean, val begun: () -> Unit = {}) {
+        operator fun invoke(): Boolean = still()
+    }
+
+    /** A transfer waits for the watch's answer to its first request ([org.avmedia.gshockapi.link.WatchJobQueue.transferOpening]). */
+    private val opening: () -> Boolean = { link.jobs.transferOpening() }
+
     /**
      * The first chunk of a text: it may wait for the next link, and is written only when the text is still [wanted] once
      * its turn comes. A text cancelled meanwhile (a phone call that ended) went out late on that link; it ends here with
      * a CancellationException, nothing written.
      */
-    private val firstWriter: suspend (ByteArray, () -> Boolean, Boolean, Boolean) -> Boolean? = { chunk, wanted, urgent, more ->
+    private val firstWriter: suspend (ByteArray, Wanted, Boolean, Boolean) -> Boolean? = { chunk, wanted, urgent, more ->
         val gone = { CancellationException("its sender stopped waiting") }
         // The link ended before its turn and this is the next one: its setup comes first.
         var early = false
         val out = link.command(GetSetMode.NOTIFY, chunk[0].toInt(), settleMs = settle(more)) {
             if (!wanted()) throw gone()
             if (!urgent && setupPending()) { early = true; error("the connection setup is not over") }
+            wanted.begun()
             chunk
         }.await()
         when (out) {
@@ -158,9 +177,9 @@ class LinkNotificationSender internal constructor(
      * (its ordinary texts wait for the transfer, a call does not). The transfer's own frames keep their order, and it confirms a
      * block or a workout only once it has it whole. Null: the link dropped first.
      */
-    private val besideWriter: suspend (ByteArray, () -> Boolean) -> Boolean? = { chunk, wanted ->
+    private val besideWriter: suspend (ByteArray, Wanted) -> Boolean? = { chunk, wanted ->
         val drops = linkDrops()
-        val beside = link.jobs.besideTransfer(GetSetMode.NOTIFY, chunk, wanted)
+        val beside = link.jobs.besideTransfer(GetSetMode.NOTIFY, chunk) { wanted().also { if (it) wanted.begun() } }
         if (beside == null) firstWriter(chunk, wanted, true, false) else {
             val out = beside.await()
             when {
@@ -264,14 +283,27 @@ class LinkNotificationSender internal constructor(
 
     /**
      * [send]; [ringing]: an urgent text of a call that rings now, or its delete. It does not wait for the end of a LifeLog
-     * or workout transfer, when it is one write (two would stand 2 s apart in it). A pause the watch says holds it as any.
+     * or workout transfer, when it is one write (two would stand 2 s apart in it), only for the watch's answer to the
+     * transfer's first request, [OPENING_HOLD_MS] at most. A pause the watch says holds it as any. [begun] is told right
+     * before its first write; not [needed] any more at its turn in the line: nothing is sent (EMPTY).
      */
-    fun send(buffer: ByteArray, urgent: Boolean, ringing: Boolean): Deferred<NotificationSender.Outcome> =
+    internal fun send(buffer: ByteArray, urgent: Boolean, ringing: Boolean, begun: () -> Unit = {}, needed: () -> Boolean = { true }): Deferred<NotificationSender.Outcome> =
         scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            val wanted = { isActive }
+            val wanted = Wanted({ isActive }, begun)
+            var heldSince = 0L
+            val beside = {
+                buffer.size <= gate.chunkSize() && (!opening() || System.nanoTime().let { now ->
+                    if (heldSince == 0L) heldSince = now
+                    now - heldSince >= OPENING_HOLD_MS * 1_000_000
+                })
+            }
             val outcome = try {
                 (if (urgent) urgentLine else mutex).withLock {
-                    sendOne(buffer, wanted, urgent, beside = { urgent && ringing && buffer.size <= gate.chunkSize() })
+                    if (!needed()) {
+                        ConnectionKeepAlive.log("notification delete left out: its text never went out")
+                        return@async NotificationSender.Outcome.EMPTY
+                    }
+                    sendOne(buffer, wanted, urgent, if (urgent && ringing) beside else null)
                 }
             } catch (e: CancellationException) {
                 logDropped(buffer)
@@ -292,7 +324,7 @@ class LinkNotificationSender internal constructor(
     fun sendTogether(buffers: List<ByteArray>): Deferred<List<NotificationSender.Outcome>> =
         scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             val outcomes = mutableListOf<NotificationSender.Outcome>()
-            val wanted = { isActive }
+            val wanted = Wanted({ isActive })
             try {
                 mutex.withLock {
                     val first = sendOne(buffers.first(), wanted, urgent = false) {
@@ -321,11 +353,11 @@ class LinkNotificationSender internal constructor(
      * Runs [write] once the watch allows a text, the link's setup is over (not waited for when [urgent]) and no other
      * text is being written; null: not so within [holdLimitMs] or [linkWaitMs]. [beside]: a transfer does not hold it. Once begun it is not cancelled.
      */
-    private suspend fun <T : Any> onAir(urgent: Boolean, beside: () -> Boolean = { false }, write: suspend () -> T): T? {
+    private suspend fun <T : Any> onAir(urgent: Boolean, beside: (() -> Boolean)? = null, write: suspend () -> T): T? {
         while ((urgent || awaitSetup()) && awaitAllowed(beside)) {
             air.withLock {
                 // The watch may have paused, or its link ended, while the text before it was written.
-                if (gate.allowed() && (!busy() || beside()) && (urgent || !setupPending())) return withContext(NonCancellable) { write() }
+                if (gate.allowed() && (!busy() || beside?.invoke() == true) && (urgent || !setupPending())) return withContext(NonCancellable) { write() }
             }
         }
         return null
@@ -355,7 +387,7 @@ class LinkNotificationSender internal constructor(
             return onAir(urgent = false) {
                 var outcome = NotificationSender.Outcome.EMPTY
                 for (buffer in buffers) {
-                    outcome = writePieces(buffer, { true }, thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
+                    outcome = writePieces(buffer, Wanted({ true }), thisLinkOnly = true) ?: NotificationSender.Outcome.WRITE_FAILED
                     logOutcome(buffer, outcome)
                     if (outcome != NotificationSender.Outcome.SENT) break
                 }
@@ -385,11 +417,11 @@ class LinkNotificationSender internal constructor(
      * One text: a link that drops before its end sends it once more, whole, after the same waits as the first time.
      * [then] runs with its outcome before any other text can go out (not when it was never allowed).
      */
-    private suspend fun sendOne(buffer: ByteArray, wanted: () -> Boolean, urgent: Boolean, beside: () -> Boolean = { false }, then: suspend (NotificationSender.Outcome) -> Unit = {}): NotificationSender.Outcome {
+    private suspend fun sendOne(buffer: ByteArray, wanted: Wanted, urgent: Boolean, beside: (() -> Boolean)? = null, then: suspend (NotificationSender.Outcome) -> Unit = {}): NotificationSender.Outcome {
         for (last in listOf(false, true)) {
             var dropped = false
             val outcome = onAir(urgent, beside) {
-                val sent = writePieces(buffer, wanted, urgent = urgent, beside = beside())
+                val sent = writePieces(buffer, wanted, urgent = urgent, beside = beside?.invoke() == true)
                 dropped = sent == null
                 (sent ?: NotificationSender.Outcome.WRITE_FAILED).also { if (!dropped || last) then(it) }
             } ?: return NotificationSender.Outcome.HELD_TOO_LONG
@@ -420,9 +452,10 @@ class LinkNotificationSender internal constructor(
         ConnectionKeepAlive.log("notification text dropped: its sender stopped waiting before it went out (${org.avmedia.gshockapi.io.AppNotificationIOFunctional.describe(buffer)})")
 
     /** False when the watch did not allow a text within [holdLimitMs]: the text is dropped. */
-    private suspend fun awaitAllowed(beside: () -> Boolean): Boolean {
+    private suspend fun awaitAllowed(beside: (() -> Boolean)?): Boolean {
         var held = 0L
-        while (!gate.allowed() || busy() && !beside()) {
+        val pollMs = if (beside != null) minOf(holdPollMs, RINGING_POLL_MS) else holdPollMs
+        while (!gate.allowed() || busy() && beside?.invoke() != true) {
             if (held >= holdLimitMs) {
                 Timber.w("Notification text dropped: the watch did not allow it for ${holdLimitMs / 1000} s")
                 return false
@@ -438,14 +471,14 @@ class LinkNotificationSender internal constructor(
      * went out, so the rest was not sent (on the next link it would arrive without its start). [thisLinkOnly]: the first
      * chunk too ends with the link instead of waiting for the next one.
      */
-    private suspend fun writePieces(buffer: ByteArray, wanted: () -> Boolean, thisLinkOnly: Boolean = false, urgent: Boolean = false, beside: Boolean = false): NotificationSender.Outcome? {
+    private suspend fun writePieces(buffer: ByteArray, wanted: Wanted, thisLinkOnly: Boolean = false, urgent: Boolean = false, beside: Boolean = false): NotificationSender.Outcome? {
         val pieces = chunks(buffer, gate.chunkSize())
         if (pieces.isEmpty()) return NotificationSender.Outcome.EMPTY
         var drops = 0
         for ((i, piece) in pieces.withIndex()) {
             if (i > 0 && linkDrops() != drops) return null
             val ok = when {
-                writer !== linkWriter -> writer(piece)
+                writer !== linkWriter -> { wanted.begun(); writer(piece) }
                 beside && pieces.size == 1 && busy() -> besideWriter(piece, wanted) ?: return null
                 i > 0 || thisLinkOnly -> laterWriter(piece, i < pieces.lastIndex)
                 else -> firstWriter(piece, wanted, urgent, i < pieces.lastIndex) ?: return null
@@ -471,6 +504,12 @@ class LinkNotificationSender internal constructor(
         const val SETUP_LIMIT_MS = 60_000L
 
         private const val SETUP_POLL_MS = 100L
+
+        /** The longest a ringing call waits for a transfer's opening. */
+        private const val OPENING_HOLD_MS = 1_900L
+
+        /** A ringing call looks this often whether it may go. */
+        private const val RINGING_POLL_MS = 100L
     }
 }
 

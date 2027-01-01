@@ -90,6 +90,22 @@ class WatchJobQueue internal constructor(
         if (_state.value == LinkState.READY && holder?.spec?.priority == JobPriority.BACKGROUND) frames().enqueue(handle, data, wanted) else null
     }
 
+    /** What the job that holds the link did on the bulk channels: nothing, asked its first frame, the watch answered. */
+    private enum class Opening { NOTHING, ASKED, ANSWERED }
+    private var opening = Opening.ANSWERED
+
+    /** A transfer holds the link and the watch has not answered its first request yet: it refuses a start that comes right after another write. */
+    internal fun transferOpening(): Boolean = synchronized(lock) {
+        _state.value == LinkState.READY && holder?.spec?.priority == JobPriority.BACKGROUND && opening != Opening.ANSWERED
+    }
+
+    /** The watch sent a frame on a bulk channel. */
+    internal fun onBulkFrame() = synchronized(lock) { if (opening == Opening.ASKED) opening = Opening.ANSWERED }
+
+    private fun noteBulk(handle: GetSetMode) {
+        if (handle == GetSetMode.DATA_REQUEST || handle == GetSetMode.CONVOY) synchronized(lock) { if (opening == Opening.NOTHING) opening = Opening.ASKED }
+    }
+
     /** The GATT is up: the setup runs first, and alone; then the link is ready. A setup still running is ended first. */
     internal fun linkUp(setup: suspend JobScope.() -> Unit): Deferred<JobOutcome<Unit>> {
         val generation: Long
@@ -253,6 +269,7 @@ class WatchJobQueue internal constructor(
             val first = (grants - next.grantsAtAsk).toInt()
             next.waited = JobWait(first, if (first > 0 && lastEndMs > 0L) (now - lastEndMs).coerceAtLeast(0L) else 0L)
             grants++
+            if (next.spec.priority == JobPriority.BACKGROUND) opening = Opening.NOTHING
         }
         next.started = true
         servedRound[next.rank] = maxOf(servedRound[next.rank] ?: 0L, next.round)
@@ -299,6 +316,7 @@ class WatchJobQueue internal constructor(
 
         override suspend fun exchange(handle: GetSetMode, data: ByteArray): Outcome {
             if (!synchronized(lock) { eligible(t) }) reacquire(t)
+            noteBulk(handle)
             return frames().enqueue(handle, data).await()
         }
 
@@ -306,6 +324,7 @@ class WatchJobQueue internal constructor(
             if (!synchronized(lock) { holder === t }) {
                 return CompletableDeferred(Outcome.failed("${t.spec.name}: not sent, the job does not hold the link"))
             }
+            noteBulk(handle)
             return frames().enqueue(handle, data)
         }
 

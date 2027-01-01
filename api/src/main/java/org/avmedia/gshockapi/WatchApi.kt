@@ -512,9 +512,15 @@ class WatchApi internal constructor(private val link: WatchLink) {
     suspend fun markAppNotificationRead(notification: AppNotification): NotificationSender.Outcome =
         queueFrame(AppNotificationIOFunctional.encodeReadPacket(notification)).awaitOrDrop()
 
-    /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
-    suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
-        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id), urgent = id in urgentIds, ringing = urgentIds[id] == true).awaitOrDrop()
+    /**
+     * Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. [onlyIfSent]:
+     * nothing (EMPTY) when [id] is a call whose text was never written; one it may have got, or not known, is deleted.
+     */
+    suspend fun deleteAppNotification(id: Int, onlyIfSent: Boolean = false): NotificationSender.Outcome {
+        val sent = urgentIds[id]
+        return queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id), urgent = sent != null, ringing = sent?.ringing == true,
+            needed = { !onlyIfSent || sent == null || sent.begun.get() }).awaitOrDrop()
+    }
 
     /**
      * Sends [notification] again under its own id (not 0): its delete frame, then the notification, as one unit
@@ -580,24 +586,29 @@ class WatchApi internal constructor(private val link: WatchLink) {
         NotificationIds.assign(notification).let { n ->
             val urgent = n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL || n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL_URGENT
             // Remembered before it waits: a delete right behind it takes the same line.
-            if (urgent) urgentIds[n.id] = n.ringing
-            queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(n), urgent, ringing = n.ringing)
+            val begun = urgentIds[n.id]?.begun ?: java.util.concurrent.atomic.AtomicBoolean()
+            if (urgent) urgentIds[n.id] = UrgentText(n.ringing, begun)
+            queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(n), urgent, n.ringing, begun = { begun.set(true) })
         }
 
     /**
      * The ids that went out as a call (calls, and the buzzes sent as one): these and their deletes wait for no other
-     * notification ([org.avmedia.gshockapi.casio.LinkNotificationSender.send]). The newest [URGENT_IDS] of them;
-     * true: a call that rang ([AppNotification.ringing]).
+     * notification ([org.avmedia.gshockapi.casio.LinkNotificationSender.send]). The newest [URGENT_IDS] of them.
      */
-    private val urgentIds: MutableMap<Int, Boolean> = java.util.Collections.synchronizedMap(object : LinkedHashMap<Int, Boolean>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Boolean>?) = size > URGENT_IDS
+    private val urgentIds: MutableMap<Int, UrgentText> = java.util.Collections.synchronizedMap(object : LinkedHashMap<Int, UrgentText>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, UrgentText>?) = size > URGENT_IDS
     })
 
-    private fun queueFrame(encoded: ByteArray, urgent: Boolean = false, ringing: Boolean = false): Deferred<NotificationSender.Outcome> {
+    /** [ringing]: a call that rang ([AppNotification.ringing]); [begun]: a text with its id was written at least in part, so the watch may have it. */
+    private class UrgentText(val ringing: Boolean, val begun: java.util.concurrent.atomic.AtomicBoolean)
+
+    private fun queueFrame(
+        encoded: ByteArray, urgent: Boolean = false, ringing: Boolean = false, begun: () -> Unit = {}, needed: () -> Boolean = { true },
+    ): Deferred<NotificationSender.Outcome> {
         val encrypted = AppNotificationIOFunctional.xorEncodeBuffer(encoded, 0xFF)
         val sender = link.notifications.sender
         sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS
-        return sender.send(encrypted, urgent, ringing)
+        return sender.send(encrypted, urgent, ringing, begun, needed)
     }
 
     /** True when this watch shows phone notifications (its model has them and, once known, the characteristic is there). */
