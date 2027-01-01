@@ -250,9 +250,9 @@ class H5600SectionLayoutTest {
     fun closedDaysWithoutStepRemindersHaveNoneAndOneWithTimesReadsThem() {
         assertTrue(H5600HealthDecoder.closedDays(closed14 + closed15).all { it.stepReminders.isEmpty() })
         val day = closed14.copyOf()
-        // Group 0x61 sits at record offset 48: two times, the rest no data.
+        // Group 0x61 sits at record offset 48: three times (minute, hour), the rest no data.
         assertEquals(0x61, day[48].toInt() and 0xFF)
-        day[49] = 0x10; day[50] = 0x15; day[51] = 0x16; day[52] = 0x45
-        assertEquals(listOf(java.time.LocalTime.of(10, 15), java.time.LocalTime.of(16, 45)), H5600HealthDecoder.closedDays(day).single().stepReminders)
+        day[49] = 0x15; day[50] = 0x10; day[51] = 0x45; day[52] = 0x16; day[53] = 0x06; day[54] = 0x19
+        assertEquals(listOf(java.time.LocalTime.of(10, 15), java.time.LocalTime.of(16, 45), java.time.LocalTime.of(19, 6)), H5600HealthDecoder.closedDays(day).single().stepReminders)
     }
 }

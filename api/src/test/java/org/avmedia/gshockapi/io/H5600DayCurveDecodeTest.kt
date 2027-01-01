@@ -116,7 +116,7 @@ class H5600DayCurveDecodeTest {
 
     @Test
     fun theStepReminderGroupHoldsTheTimesOfTheDaysReminders() {
-        val times = byteArrayOf(0x09, 0x30, 0x11, 0x05, 0x14, 0x59) + ByteArray(42) { 0xFE.toByte() }
+        val times = byteArrayOf(0x30, 0x09, 0x05, 0x11, 0x59, 0x14) + ByteArray(42) { 0xFE.toByte() }
         val body = byteArrayOf(0x5B) + ByteArray(9) { 0xFE.toByte() } + byteArrayOf(0x60) + le16(3) + le16(2) + byteArrayOf(0x62) + ByteArray(21) +
             byteArrayOf(0x61) + times + byteArrayOf(0) + byteArrayOf(0x5E) + le16(150) + le16(50) + le16(58)
         assertEquals(listOf(java.time.LocalTime.of(9, 30), java.time.LocalTime.of(11, 5), java.time.LocalTime.of(14, 59)), H5600CurrentValues.stepReminders(body))
@@ -126,11 +126,21 @@ class H5600DayCurveDecodeTest {
     }
 
     @Test
+    fun aStepReminderPairIsTheMinuteFirstThenTheHour() {
+        fun read(vararg pairs: Int) =
+            H5600CurrentValues.stepReminders(byteArrayOf(0x61) + pairs.map { it.toByte() }.toByteArray() + ByteArray(49 - pairs.size) { 0xFE.toByte() })
+        // Both bytes could be an hour: only the order tells 18:03 from 03:18.
+        assertEquals(listOf(java.time.LocalTime.of(18, 3)), read(0x03, 0x18))
+        // A minute of 24 or more is a time too, in the order of the day.
+        assertEquals(listOf(java.time.LocalTime.of(11, 12), java.time.LocalTime.of(21, 38)), read(0x38, 0x21, 0x12, 0x11))
+    }
+
+    @Test
     fun noStepReminderTimeComesFromNoDataOrFromAPairThatIsNoTime() {
         val body = currentValues(ByteArray(9) { 0xFE.toByte() })
         assertTrue(H5600CurrentValues.stepReminders(body).isEmpty())
-        // Hour 24, minute 60, a digit above 9: left out.
-        val bad = byteArrayOf(0x61, 0x24, 0x00, 0x10, 0x60, 0x1A, 0x00, 0x08, 0x00) + ByteArray(41) { 0xFE.toByte() }
+        // Hour 24, minute 60, a digit above 9: left out; 08:00 stays.
+        val bad = byteArrayOf(0x61, 0x00, 0x24, 0x60, 0x10, 0x00, 0x1A, 0x00, 0x08) + ByteArray(41) { 0xFE.toByte() }
         assertEquals(listOf(java.time.LocalTime.of(8, 0)), H5600CurrentValues.stepReminders(bad))
         assertTrue(H5600CurrentValues.stepReminders(null).isEmpty())
     }

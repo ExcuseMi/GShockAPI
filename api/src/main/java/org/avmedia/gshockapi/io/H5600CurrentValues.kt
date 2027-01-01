@@ -14,7 +14,7 @@ object H5600CurrentValues {
     const val TAG_STEP_REMINDERS = 0x61
     private const val STEP_REMINDER_SLOTS = 24
 
-    /** Content bytes after the tag. 0x61 is 24 times 2 BCD bytes plus one padding byte. */
+    /** Content bytes after the tag. 0x61 is 24 times 2 BCD bytes (minute, hour) plus one padding byte. */
     private val GROUP_BYTES = mapOf(0x5D to 4, 0x5C to 10, TAG_CARDIO to 9, 0x60 to 4, 0x62 to 21, 0x61 to 49, 0x5E to 6)
 
     /** Body offset of the content of each group, walked from the start; the walk stops at an unknown tag or a cut group. */
@@ -46,15 +46,17 @@ object H5600CurrentValues {
     }
 
     /**
-     * Up to 24 (hour, minute) BCD pairs from [at]; a pair that is no time (a no-data mark) is left out. Shared with the
-     * closed days of section 0x63, whose record holds the same group.
+     * Up to 24 BCD pairs from [at], the minute first and then the hour; a pair that is no time (a no-data mark) is left
+     * out. A watch's real list of four reminders agrees: read this way each comes at an hour without steps, read the other
+     * way one falls in the night and one is no time at all. Shared with the closed days of section 0x63, whose record
+     * holds the same group.
      */
     internal fun reminderTimes(bytes: ByteArray, at: Int): List<LocalTime> =
         (0 until STEP_REMINDER_SLOTS).mapNotNull { i ->
             val p = at + i * 2
             if (p + 1 >= bytes.size) return@mapNotNull null
-            val hour = Bcd.byte(bytes[p]) ?: return@mapNotNull null
-            val minute = Bcd.byte(bytes[p + 1]) ?: return@mapNotNull null
+            val minute = Bcd.byte(bytes[p]) ?: return@mapNotNull null
+            val hour = Bcd.byte(bytes[p + 1]) ?: return@mapNotNull null
             if (hour < 24 && minute < 60) LocalTime.of(hour, minute) else null
         }.distinct().sorted()
 }

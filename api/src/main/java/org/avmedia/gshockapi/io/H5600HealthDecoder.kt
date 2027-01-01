@@ -44,7 +44,8 @@ import java.time.ZoneOffset
  * - The minute records (0x56) are 3 bytes per minute, newest first; the first byte is 0x10 for a minute the wrist was
  *   still and 0x20 for one it was not (other codes are not known and are passed on as they are).
  * - Closed days (0x63) are records of [CLOSED_DAY_BYTES] each, decoded by [closedDays].
- * - Group 0x61 (in 0x65 and in each closed day) holds 24 (hour, minute) BCD pairs: the times of the day's step reminders.
+ * - Group 0x61 (in 0x65 and in each closed day) holds 24 (minute, hour) BCD pairs, the minute first: the
+ *   times of the day's step reminders.
  */
 @RequiresApi(Build.VERSION_CODES.O)
 object H5600HealthDecoder {
