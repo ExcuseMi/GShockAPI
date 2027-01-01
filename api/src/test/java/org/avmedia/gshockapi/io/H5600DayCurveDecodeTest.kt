@@ -96,6 +96,11 @@ class H5600DayCurveDecodeTest {
     @Test
     fun aReadAsksForTheWorkoutsWhenFlaggedOrOnceAnHour() {
         val hour = WorkoutReadTrigger.CHECK_EVERY_MS
+        assertEquals("three looks a day without the flag", 8 * 3_600_000L, hour)
+        // While the app is open: once an hour.
+        assertEquals(false, WorkoutReadTrigger.shouldDownload(0, 1_000, 1_000 + 3_600_000L - 1, everyMs = WorkoutReadTrigger.OPEN_EVERY_MS))
+        assertTrue(WorkoutReadTrigger.shouldDownload(0, 1_000, 1_000 + 3_600_000L, everyMs = WorkoutReadTrigger.OPEN_EVERY_MS))
+        assertEquals(false, WorkoutReadTrigger.shouldDownload(0, 1_000, 1_000 + 3_600_000L))
         assertTrue(WorkoutReadTrigger.shouldDownload(null, null, 1_000))
         assertTrue(WorkoutReadTrigger.shouldDownload(1, 1_000, 1_001))
         assertTrue(WorkoutReadTrigger.shouldDownload(2, 1_000, 1_001))

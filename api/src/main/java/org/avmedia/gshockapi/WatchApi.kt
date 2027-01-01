@@ -292,11 +292,19 @@ class WatchApi internal constructor(private val link: WatchLink) {
     }
 
     /**
-     * Holds back this watch's hourly workout look after a LifeLog read while [reason] (given this watch's address, else
-     * its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
+     * Holds back this watch's workout look without the flag after a LifeLog read while [reason] (given this watch's
+     * address, else its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
      */
     fun holdHourlyWorkoutCheck(reason: (watch: String) -> String?) {
         link.transfers.workouts.hourlyHold = { reason(watchId()) }
+    }
+
+    /**
+     * While [open] is true (the app is open, a person may look for a workout) this watch's workout look without the
+     * flag is due once an hour, else three times a day ([org.avmedia.gshockapi.io.WorkoutReadTrigger]).
+     */
+    fun workoutLookWhileOpen(open: () -> Boolean) {
+        link.transfers.workouts.appOpen = open
     }
 
     /** This watch's address, else its link's key. */

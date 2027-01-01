@@ -120,10 +120,13 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     private val lastCheck = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
-     * Why the hourly look after a LifeLog read is held back now (the app's words for the log); null: it may run. Set by
-     * the app; workouts the watch flags (`0x28` index 6) are read anyway.
+     * Why the look without the flag after a LifeLog read is held back now (the app's words for the log); null: it may
+     * run. Set by the app; workouts the watch flags (`0x28` index 6) are read anyway.
      */
     @Volatile var hourlyHold: () -> String? = { null }
+
+    /** True while the app is open: the look without the flag is then due every [WorkoutReadTrigger.OPEN_EVERY_MS]. Set by the app. */
+    @Volatile var appOpen: () -> Boolean = { false }
 
     /** Per watch: the hold already logged, so a held look is one line until it changes. */
     private val heldSaid = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -137,13 +140,16 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         if (sink == null) return
         val flag = WorkoutReadTrigger.flagOf(condition)
         val held = if (WorkoutReadTrigger.waiting(flag)) null else runCatching { hourlyHold() }.getOrNull()
-        if (held != null && WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs)) {
-            if (heldSaid.put(watch(), held) != held) log("Workout read after the LifeLog read: hourly check held back ($held, index 6 is $flag)")
+        val open = runCatching { appOpen() }.getOrDefault(false)
+        val every = if (open) WorkoutReadTrigger.OPEN_EVERY_MS else WorkoutReadTrigger.CHECK_EVERY_MS
+        if (held != null && WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs, every)) {
+            if (heldSaid.put(watch(), held) != held) log("Workout read after the LifeLog read: look without the flag held back ($held, index 6 is $flag)")
             return
         }
         if (held == null) heldSaid.remove(watch())
-        if (!WorkoutReadTrigger.shouldDownload(flag, lastCheckMs, nowMs)) return
-        log("Workout read after the LifeLog read: " + if (WorkoutReadTrigger.waiting(flag)) "0x28 index 6 is $flag" else "hourly check (index 6 is $flag)")
+        if (!WorkoutReadTrigger.shouldDownload(flag, lastCheckMs, nowMs, everyMs = every)) return
+        val why = if (lastCheckMs == null) "the first since the app started" else "the last one over ${every / 3_600_000L} h ago" + if (open) ", the app is open" else ""
+        log("Workout read after the LifeLog read: " + if (WorkoutReadTrigger.waiting(flag)) "0x28 index 6 is $flag" else "look without the flag (index 6 is $flag, $why)")
         scope.launch { download() }
     }
 
@@ -161,6 +167,11 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
 
     internal fun resetBackoff() {
         lastFail.clear()
+    }
+
+    /** A test seam: the connected watch's last finished download ended at [ms]. */
+    internal fun lookedAt(ms: Long) {
+        lastCheck[watch()] = ms
     }
 
     /**

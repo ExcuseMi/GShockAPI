@@ -2,11 +2,18 @@ package org.avmedia.gshockapi.io
 
 /**
  * When a LifeLog read is followed by a workout download. The watch flags waiting workouts in `0x28` (step 8 of the setup;
- * seen on a GBX-H5600: index 6 is 1 after a workout until it is read), and a read also looks once an hour without the flag.
- * The download skips workouts already fetched, so looking costs one group header read. Pure.
+ * seen on a GBX-H5600: index 6 is 1 after a workout until it is read), and a read also looks without the flag, rarely:
+ * every [CHECK_EVERY_MS], or every [OPEN_EVERY_MS] while the app is open. The download skips workouts already fetched,
+ * but a look is a whole session on the transfer channels at the short interval (about 30 frames, 15 s). It looked
+ * once an hour until 0.1.525: 196 looks in 18 days found nothing, and every workout of the earlier logs was flagged,
+ * at the setup of a link and at the reads before and after it. Pure.
  */
 object WorkoutReadTrigger {
-    const val CHECK_EVERY_MS = 3_600_000L
+    /** Between two looks without the flag: three a day. */
+    const val CHECK_EVERY_MS = 8 * 3_600_000L
+
+    /** Between two looks without the flag while the app is open (a person looks for the workout now). */
+    const val OPEN_EVERY_MS = 3_600_000L
 
     /** Index 6 counts after the code byte, so it is frame position 7 (`28 06 17 00 00 FA 00 01 04 00` = 1). */
     const val FLAG_POSITION = 7
@@ -19,12 +26,13 @@ object WorkoutReadTrigger {
 
     /**
      * [flag] = `0x28` index 6 (null when unknown), [lastCheckMs] = end of the last finished download (null = none yet).
-     * [hourly] false: only flagged workouts are read, the hourly look waits (the app holds it back).
+     * [hourly] false: only flagged workouts are read, the look without the flag waits (the app holds it back).
+     * [everyMs]: the time between two such looks ([CHECK_EVERY_MS], or [OPEN_EVERY_MS] while the app is open).
      */
-    fun shouldDownload(flag: Int?, lastCheckMs: Long?, nowMs: Long, hourly: Boolean = true): Boolean =
-        waiting(flag) || (hourly && hourlyDue(lastCheckMs, nowMs))
+    fun shouldDownload(flag: Int?, lastCheckMs: Long?, nowMs: Long, hourly: Boolean = true, everyMs: Long = CHECK_EVERY_MS): Boolean =
+        waiting(flag) || (hourly && hourlyDue(lastCheckMs, nowMs, everyMs))
 
-    /** The hourly look without a flag is due. */
-    fun hourlyDue(lastCheckMs: Long?, nowMs: Long): Boolean =
-        lastCheckMs == null || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
+    /** The look without a flag is due. */
+    fun hourlyDue(lastCheckMs: Long?, nowMs: Long, everyMs: Long = CHECK_EVERY_MS): Boolean =
+        lastCheckMs == null || nowMs < lastCheckMs || nowMs - lastCheckMs >= everyMs
 }
