@@ -139,8 +139,13 @@ class WatchLink internal constructor(
     /** The idle shapes asked on this link, the watch's reports after them and the switches to the short interval. */
     val idle: LinkIdleReport = LinkIdleReport()
 
+    /** The timeout the watch keeps for its own idle link, put back to 15 s when it is shorter. */
+    val idleTimeout: org.avmedia.gshockapi.io.LinkIdleTimeout = org.avmedia.gshockapi.io.LinkIdleTimeout(this, scope)
+
     /** The short interval while work runs on this link, counted, let back after a grace ([LinkSpeedHold]). */
-    val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key }, onLetGo = ::idleAfterStretch)
+    val fast: LinkSpeedHold = LinkSpeedHold({ this.gatt }, scope, { key }, onLetGo = { burst, works ->
+        try { idleAfterStretch(burst, works) } finally { idleTimeout.check() }
+    })
 
     /**
      * The end of a held stretch (a settings read, the connection setup, a time sync, a LifeLog read), 2 s after its last
@@ -198,7 +203,12 @@ class WatchLink internal constructor(
     /** The shortest time between an ask and the fallback ask on an idle report; a test seam. */
     @Volatile internal var idleReaskMs: Long = 10_000L
 
-    fun onIntervalReport(intervalMs: Double, latency: Int, nowMs: Long = System.currentTimeMillis()) {
+    fun onIntervalReport(intervalMs: Double, latency: Int, nowMs: Long = System.currentTimeMillis(), timeoutUnits: Int? = null) {
+        askOnIdleReport(intervalMs, latency, nowMs)
+        timeoutUnits?.let { idleTimeout.onReport(intervalMs, latency, it) }
+    }
+
+    private fun askOnIdleReport(intervalMs: Double, latency: Int, nowMs: Long) {
         if (!watchInfo.info.hasStepCounter || intervalMs <= TransferLinkSpeed.SHORT_MS) return
         val shape = org.avmedia.gshockapi.io.TransferEndLink.wanted() ?: return
         if (shape.matches(intervalMs, latency)) return
@@ -513,6 +523,7 @@ class WatchLink internal constructor(
         notifications.linkEnded()
         jobs.linkDown("The link to the watch was closed.")
         connection.setup.onLinkLost()
+        idleTimeout.onLinkLost()
         conditions.reset()
         // A LifeLog read in progress ends with the link (it must not run its setup on the next one).
         transfers.lifeLog.onLinkLost()
@@ -527,6 +538,7 @@ class WatchLink internal constructor(
     internal fun close() {
         tracked = false
         endSetupHold()
+        idleTimeout.onLinkLost()
         jobs.close("The link to the watch was closed.")
         // Its frame loop ends too (it held this link on the registry's scope for as long as the process lived).
         frames.close("The link to the watch was closed.")
