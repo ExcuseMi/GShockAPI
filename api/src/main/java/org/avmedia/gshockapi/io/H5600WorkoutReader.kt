@@ -33,6 +33,9 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         /** No settings code: a workout read asks [WatchQuiet] as a read of anything but `0x28`. */
         private const val NO_CODE = -1
 
+        /** The name a workout read runs under on the link: its job, its transfer channels and its hold of the short interval. */
+        private const val WORKOUT_READ = "workout read"
+
         /** After a failed read an automatic one waits this long; the button always reads (no retry storm). */
         const val RETRY_AFTER_FAIL_MS = 10 * 60_000L
 
@@ -305,18 +308,21 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         }
         // In a job on the link: it gives way to a tap, a notification or a command after each block chain.
         if (job != null) return transfer(script ?: JobWorkoutLink(job)).run()
-        return when (val out = link.transfer("workout read", JOB_DEADLINE_MS, quiet = true) {
-            link.transferChannels.open("workout read")
-            val own = JobWorkoutLink(this)
-            val run = transfer(script ?: own)
-            run.run().also {
-                // Its close sequence ran in the transfer; a read that failed leaves the channels on.
-                if (it.error == null && run.closeAnswered && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
-                    own.written()
-                    link.transferChannels.close("workout read")
+        // A transfer: it asks for the short interval itself (its settings reads ask none, [org.avmedia.gshockapi.link.LinkSpeedHold]).
+        return when (val out = link.fast.hold(WORKOUT_READ) {
+            link.transfer(WORKOUT_READ, JOB_DEADLINE_MS, quiet = true) {
+                link.transferChannels.open(WORKOUT_READ)
+                val own = JobWorkoutLink(this)
+                val run = transfer(script ?: own)
+                run.run().also {
+                    // Its close sequence ran in the transfer; a read that failed leaves the channels on.
+                    if (it.error == null && run.closeAnswered && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
+                        own.written()
+                        link.transferChannels.close(WORKOUT_READ)
+                    }
                 }
-            }
-        }.await()) {
+            }.await()
+        }) {
             is JobOutcome.Done -> out.value
             is JobOutcome.Failed -> WorkoutRunResult(0, "The workout read ended: ${out.detail}")
         }

@@ -7,10 +7,15 @@ import kotlinx.coroutines.launch
 import org.avmedia.gshockapi.casio.ConnectionKeepAlive
 
 /**
- * The short connection interval while work runs on one link (a time sync, settings reads and writes, a health read),
- * counted: the first holder asks the phone for its high priority, the last one lets go and, [graceMs] later with no new
- * holder, the link is let back. Back asks nothing: a power-saving ask (120 ms, latency 7 on Samsung) makes the next
- * short ask wait about 6 s, and the watch goes back to its own interval by itself. Never high while idle.
+ * The work that runs on one link (a time sync, settings reads and writes, a health read), counted as stretches: the
+ * first holder starts one, the last one lets go and, [graceMs] later with no new holder, it ends. Work that is large or
+ * must not wait (the connection setup, a time sync, a health read, a workout read) asks the phone for its high
+ * priority, the short connection interval, at once, and so do the reads inside it. A light holder by itself (one
+ * settings read) asks nothing: from the watch's idle interval the switch takes longer than a few reads do, and the
+ * link then stays short long after them. Only a long row of them (more than [LIGHT_ROW] in one stretch, a series such
+ * as settings put back) asks. Back asks nothing: a power-saving
+ * ask (120 ms, latency 7 on Samsung) makes the next short ask wait about 6 s, and the watch goes back to its own
+ * interval by itself. Never high while idle.
  *
  * Each held stretch is one sync: its reads, the reads that needed no request of their own (another reader's answer) and
  * its writes are counted, and at its end one line goes to the log and to [SyncReport.burstSink].
@@ -54,6 +59,14 @@ class LinkSpeedHold internal constructor(
     private var high = false
     private var askedAt = 0L
 
+    /**
+     * Whether this stretch asked for the short interval; the holders now that are not light; and the light holders in a
+     * row with none of those ([LIGHT_ROW]).
+     */
+    private var asked = false
+    private var heavy = 0
+    private var lightRow = 0
+
     /** The stretch that runs: counts, start, last release, what started it. */
     private var what = ""
     private var startedMs = 0L
@@ -83,18 +96,22 @@ class LinkSpeedHold internal constructor(
     /** True while the stretch numbered [n] still runs. */
     fun sameStretch(n: Long): Boolean = synchronized(this) { high && stretch == n }
 
-    /** Runs [block] holding the short interval; [what] names the work in the log. */
-    suspend fun <T> hold(what: String, block: suspend () -> T): T {
-        acquire(what)
+    /**
+     * Runs [block] as work of the stretch; [what] names it in the log. It asks for the short interval at once, unless
+     * [light] (one settings read): that one asks only as one of a long row ([LIGHT_ROW]).
+     */
+    suspend fun <T> hold(what: String, light: Boolean = false, block: suspend () -> T): T {
+        acquire(what, light)
         try {
             return block()
         } finally {
-            release()
+            release(light)
         }
     }
 
-    fun acquire(what: String) {
+    fun acquire(what: String, light: Boolean = false) {
         val ask: Boolean
+        val row: Int
         var setupPart: Burst? = null
         synchronized(this) {
             // Other work in the grace after the connection setup's own hold: the setup's line ends here, so it counts only
@@ -119,27 +136,36 @@ class LinkSpeedHold internal constructor(
                 startedMs = clock()
                 reads = 0; saved = 0; writes = 0; failed = 0
                 logWhat = null
-                ask = true
-            } else {
+                asked = false
+                lightRow = 0
+            }
+            // A read inside other work (the connection setup's, a time sync's) is part of it and asks as that work does.
+            // Light work after it (the reads after a health read) starts its own row.
+            if (!light) { heavy++; lightRow = 0 } else if (heavy == 0) lightRow++
+            row = lightRow
+            ask = when {
+                light && heavy == 0 && lightRow <= LIGHT_ROW -> false
+                !asked -> true
                 // The watch may have gone back by itself meanwhile (it does about 6 s after a connection): asked again, not
                 // more often than every [REASK_MS].
-                val now = gatt().connectionIntervalMs()
-                ask = now != null && now > TransferLinkSpeed.SHORT_MS && clock() - askedAt >= REASK_MS
+                else -> gatt().connectionIntervalMs().let { it != null && it > TransferLinkSpeed.SHORT_MS } && clock() - askedAt >= REASK_MS
             }
-            if (ask) askedAt = clock()
+            if (ask) { asked = true; askedAt = clock() }
         }
         setupPart?.let { report(it) }
         if (ask) {
             val now = gatt().connectionIntervalMs()
             val ok = gatt().requestConnectionSpeed(fast = true)
-            log((if (ok) "Link: short interval asked for the $what" else "Link: the short interval could not be asked for the $what") + " (now ${text(now)})")
+            val name = if (row > 0) "$what, $row in a row" else what
+            log((if (ok) "Link: short interval asked for the $name" else "Link: the short interval could not be asked for the $name") + " (now ${text(now)})")
         }
     }
 
-    fun release() {
+    fun release(light: Boolean = false) {
         synchronized(this) {
             if (holders == 0) return
             holders--
+            if (!light) { heavy = (heavy - 1).coerceAtLeast(0); lightRow = 0 }
             lastReleaseMs = clock()
             if (holders > 0) return
             releaser = scope.launch {
@@ -195,6 +221,7 @@ class LinkSpeedHold internal constructor(
         val burst: Burst
         val logged: Burst
         val worked: Set<String>
+        val wasAsked: Boolean
         synchronized(this) {
             if (holders > 0 || !high) return
             high = false
@@ -207,11 +234,12 @@ class LinkSpeedHold internal constructor(
             } ?: burst
             logWhat = null
             worked = works.toSet()
+            wasAsked = asked
         }
         // No power-saving ask: on Samsung it gives 120 ms, latency 7, and the next short ask from there waits about 6 s
         // (6 events the watch is sure to hear) where the watch's own fast rhythm answers it in 0.2 s. The watch goes
         // back to its own interval by itself.
-        log("Link: the watch keeps its own interval after the $what (now ${text(burst.intervalMs)}), nothing asked")
+        log("Link: the watch keeps its own interval after the $what (now ${text(burst.intervalMs)}), nothing asked" + if (wasAsked) "" else ", nor the short interval before")
         report(logged)
         runCatching { onLetGo(burst, worked) }.onFailure { log("Link: the end of the $what could not be handled: ${it.message}") }
     }
@@ -231,6 +259,15 @@ class LinkSpeedHold internal constructor(
     companion object {
         /** How long the link stays short after the last holder, so back-to-back work does not flap it. */
         const val GRACE_MS = 2_000L
+
+        /**
+         * Light holders in a row in one stretch that ask nothing; the next one asks. From the watch's idle interval the
+         * switch takes 6 of the events it is sure to hear (7 s at 390 ms, latency 2; 12 s at latency 4), about 9 reads,
+         * so an ask pays only for a row far longer than that. Field 0.1.520, one day: 197 stretches of settings reads,
+         * none over 19 in a row (a page's 11, the 13 to 15 after a health read); in 118 of 167 the switch came after
+         * the last read, and the link then stayed short a median 33 s for nothing.
+         */
+        const val LIGHT_ROW = 20
 
         /** The shortest time between two asks for the short interval within one stretch. */
         const val REASK_MS = 3_000L

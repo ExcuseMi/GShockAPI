@@ -292,6 +292,13 @@ class WatchApi internal constructor(private val link: WatchLink) {
     }
 
     /**
+     * Runs [block] with the short connection interval asked for at once and held until it ends ([what]: its name in
+     * the log): for a few reads and writes that must not go at the watch's idle rhythm (a wake-up alarm written).
+     * Single settings reads and writes ask for none by themselves ([org.avmedia.gshockapi.link.LinkSpeedHold]).
+     */
+    suspend fun <T> withShortInterval(what: String, block: suspend () -> T): T = link.fast.hold(what, block = block)
+
+    /**
      * Holds back this watch's workout look without the flag after a LifeLog read while [reason] (given this watch's
      * address, else its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
      */

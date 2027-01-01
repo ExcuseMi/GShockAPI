@@ -127,9 +127,9 @@ class SyncSpeedTest {
         val beforeMs = sync(slowLink, fresh = true)
         val before = slow.total()
 
-        // After: the short interval held for the sync, and each frame asked once.
+        // After: the short interval held for the sync (a series that says so: single reads ask none), and each frame asked once.
         val (fastLink, fast) = link(followsAsks = true)
-        val afterMs = sync(fastLink, fresh = false)
+        val afterMs = fastLink.fast.hold("sync") { sync(fastLink, fresh = false) }
         val after = fast.total()
         val unique = readers.flatten().toSet().size
 
@@ -208,6 +208,88 @@ class SyncSpeedTest {
         now += org.avmedia.gshockapi.io.LinkRawSettings.RECENT_MS + 1
         raw.readFrame(0x41)
         assertEquals(2, gatt.requests["41"]!!.get())
+    }
+
+    /**
+     * Field 0.1.520, one day: 228 of 322 short stretches were asked for a few settings reads, the switch came after the
+     * last read in 118 of 167 and the link stayed short a median 33 s after it. A settings read asks nothing; its
+     * stretch still counts it and keeps its answers.
+     */
+    @Test fun aFewSettingsReadsAskNoShortInterval() = runBlocking {
+        val (link, gatt) = link(followsAsks = true)
+        for (code in listOf(0x13, 0x42, 0x41)) assertEquals(code, link.rawSettings.readFrame(code)!![0].toInt() and 0xFF)
+        assertTrue("the reads are one stretch", link.fast.held)
+        waitUntil("the stretch ended", ms = 5_000) { !link.fast.held }
+        assertEquals("nothing asked of the phone", emptyList<Boolean>(), gatt.asks.toList())
+        assertEquals(LONG_MS, gatt.intervalMs, 0.0)
+        assertEquals(3, link.fast.last!!.reads)
+    }
+
+    /** A long row of settings reads in one stretch (settings put back) asks once, at the read after [LinkSpeedHold.LIGHT_ROW]. */
+    @Test fun aLongRowOfSettingsReadsAsksOnce() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        val lines = CopyOnWriteArrayList<String>()
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 100, log = { lines += it })
+        repeat(LinkSpeedHold.LIGHT_ROW) { hold.hold("settings read", light = true) { } }
+        assertEquals("a row of ${LinkSpeedHold.LIGHT_ROW} asks nothing", emptyList<Boolean>(), gatt.asks.toList())
+        hold.hold("settings read", light = true) { }
+        assertEquals(listOf(true), gatt.asks.toList())
+        assertTrue(lines.toString(), lines.any { it.startsWith("Link: short interval asked for the settings read, ${LinkSpeedHold.LIGHT_ROW + 1} in a row (now 390 ms") })
+        // The row goes on, on the short interval by now: nothing more is asked.
+        gatt.intervalMs = 15.0
+        repeat(5) { hold.hold("settings read", light = true) { } }
+        assertEquals(listOf(true), gatt.asks.toList())
+        delay(300)
+        // The next stretch starts its own row.
+        gatt.intervalMs = LONG_MS
+        hold.hold("settings read", light = true) { }
+        assertEquals(listOf(true), gatt.asks.toList())
+    }
+
+    /**
+     * The reads after a health read are their own row: the transfer put the link back to the idle interval, and they
+     * do not ask the short one again (field 0.1.520: they did, 2 s after each transfer, for another 58 s).
+     */
+    @Test fun readsAfterATransferOfTheSameStretchAskNothing() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        var now = 1_000L
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 100, clock = { now }, log = {})
+        hold.hold(LinkSpeedHold.LIFELOG_READ) {
+            // Reads inside the transfer's own hold do not count for the row after it.
+            repeat(LinkSpeedHold.LIGHT_ROW) { hold.hold("settings read", light = true) { } }
+            assertEquals("the transfer asked", listOf(true), gatt.asks.toList())
+            // They are part of it: with the link long again they ask as the transfer does, as before.
+            now += LinkSpeedHold.REASK_MS + 1
+            hold.hold("settings read", light = true) { }
+            assertEquals(listOf(true, true), gatt.asks.toList())
+        }
+        gatt.asks.clear()
+        gatt.asks += true
+        now += LinkSpeedHold.REASK_MS + 1
+        repeat(LinkSpeedHold.LIGHT_ROW) { hold.hold("settings read", light = true) { } }
+        assertEquals("the link is long again and the reads leave it so", listOf(true), gatt.asks.toList())
+        // Other work of the same stretch (a workout read after it) asks at once, as before.
+        hold.hold("workout read") { }
+        assertEquals(listOf(true, true), gatt.asks.toList())
+    }
+
+    /** Work that must not wait joins a stretch of settings reads that asked nothing: it asks at once. */
+    @Test fun aTimeSyncInAStretchOfReadsAsksAtOnce() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 100, log = {})
+        hold.acquire("settings read", light = true)
+        assertEquals(emptyList<Boolean>(), gatt.asks.toList())
+        hold.hold("time sync") { }
+        assertEquals(listOf(true), gatt.asks.toList())
+        hold.release(light = true)
+    }
+
+    /** A wake-up alarm written: the few reads and writes the app names ask at once, as every settings read did before. */
+    @Test fun workTheAppNamesAsksAtOnce() = runBlocking {
+        val (link, gatt) = link(followsAsks = false)
+        val frame = link.api.withShortInterval("wake-up alarm write") { link.rawSettings.readFrame(0x15) }
+        assertEquals(0x15, frame!![0].toInt() and 0xFF)
+        assertEquals(listOf(true), gatt.asks.toList())
     }
 
     @Test fun theHoldIsCountedAndLetBackOnce() = runBlocking {
