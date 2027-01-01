@@ -234,6 +234,22 @@ class LinkTimeTest {
         assertEquals(times + 1, gatt.writes().count { it.startsWith("w 09 ") })
     }
 
+    /** The link drops while the time waits for its second: that stamp never goes out on the next link. */
+    @Test fun aTimeStampedBeforeADropIsNotWrittenOnTheNextLink(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        var dropped = false
+        val sent = a.time.writeTimeOnSecond {
+            if (!dropped) { dropped = true; a.onGattLost() }
+            System.currentTimeMillis()
+        }
+        watches.launch { delay(100); a.onGattReady() }
+        val outcome = withTimeout(10_000) { sent.await() }
+        assertTrue(outcome.toString(), outcome is JobOutcome.Failed)
+        delay(300)
+        assertTrue(gatt.writes().toString(), gatt.writes().none { it.startsWith("w 09 ") })
+    }
+
     private val reports = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     private fun hearReports() {

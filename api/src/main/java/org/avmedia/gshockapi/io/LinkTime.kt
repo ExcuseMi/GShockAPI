@@ -232,7 +232,11 @@ class LinkTime internal constructor(private val link: WatchLink) {
         var ackMs: Long? = null
         val sent = link.command(GetSetMode.SET, CasioConstants.CHARACTERISTICS.CASIO_CURRENT_TIME.code, onAck = { ackMs = it; lead.add(it) }) {
             leadMs = lead.ms()
-            val s = stampOnSecond(now, leadMs).also { stamp = it }
+            val drops = link.drops
+            val s = stampOnSecond(now, leadMs)
+            // The link dropped in the wait for the second: the frame would go out on the next link with this stamp.
+            if (link.drops != drops) throw TimeSyncFailed("the link dropped while the time was stamped")
+            stamp = s
             TimeIOFunctional.buildTimeCommand(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(s.ms), zone.casioZone.zoneId))
         }
         sent.invokeOnCompletion {
