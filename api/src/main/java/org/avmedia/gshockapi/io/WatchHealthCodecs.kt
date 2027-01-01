@@ -113,9 +113,10 @@ object PhysicalSettingsCodec {
     )
 
     val TRAINING_BACKGROUNDS: List<String> = listOf("Not set", "Occasional", "Regular", "Frequent", "Heavy", "Semi-pro", "Pro")
-    val MAX_HR_RANGE = 100..230
+    /** The watch measures a heart rate up to 220 and its own menu sets the highest no higher. */
+    val MAX_HR_RANGE = 100..220
     val RESTING_HR_RANGE = 30..120
-    val VO2MAX_RANGE = 10..90
+    val VO2MAX_RANGE = 10..95
 
     fun parseBody(frame: ByteArray): Body? {
         if (!Frame.hasIndex(frame, CODE, VO2MAX_INDEX)) return null

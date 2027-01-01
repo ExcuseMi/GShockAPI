@@ -353,7 +353,10 @@ class WatchSettingCodecsTest {
     fun bodyValuesOutsideTheirRangeAreRefused() {
         val b = body()
         assertNull(PhysicalSettingsCodec.withMaxHeartRate(b, 99))
-        assertNull(PhysicalSettingsCodec.withMaxHeartRate(b, 231))
+        assertNull(PhysicalSettingsCodec.withMaxHeartRate(b, 221))
+        assertEquals(220, PhysicalSettingsCodec.parseBody(PhysicalSettingsCodec.withMaxHeartRate(b, 220)!!)!!.maxHr)
+        assertEquals(95, PhysicalSettingsCodec.parseBody(PhysicalSettingsCodec.withVo2max(b, 95)!!)!!.vo2max)
+        assertNull(PhysicalSettingsCodec.withVo2max(b, 96))
         assertNull(PhysicalSettingsCodec.withRestingHeartRate(b, 20))
         assertNull(PhysicalSettingsCodec.withVo2max(b, 5))
         assertNull(PhysicalSettingsCodec.withTrainingBackground(b, 7))

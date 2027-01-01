@@ -93,13 +93,13 @@ class H5600OwnBitsTest {
         "hr.resting_by_you" to flag(0x4F, 6, 0x02),
         "fitness.vo2max_by_you" to flag(0x4F, 6, 0x04),
         // A value by hand also sets its "by you" bit.
-        "hr.max" to Row(0x4F, mapOf(7 to 0xFF, 6 to 0x01), listOf(100, 230)),
+        "hr.max" to Row(0x4F, mapOf(7 to 0xFF, 6 to 0x01), listOf(100, 220)),
         "hr.resting" to Row(0x4F, mapOf(8 to 0xFF, 6 to 0x02), listOf(30, 120)),
-        "fitness.vo2max" to Row(0x4F, mapOf(9 to 0xFF, 6 to 0x04), listOf(10, 90)),
+        "fitness.vo2max" to Row(0x4F, mapOf(9 to 0xFF, 6 to 0x04), listOf(10, 95)),
         "steps.goal" to Row(0x43, whole(1..3), listOf(100, 200_000)),
         "targets.monthly_run_distance" to Row(0x43, whole(6..8), listOf(0, 10_000)),
         "targets.monthly_run_time" to Row(0x43, whole(9..10), listOf(0, 12_000)),
-        "timer.countdown" to Row(0x18, whole(1..3), listOf(1, 3599)),
+        "timer.countdown" to Row(0x18, whole(1..3), listOf(1, 3599, 3600)),
         "breathing.duration_min" to flag(0x18, 5, 0xFF, listOf(2, 20)),
         "smart_alarm.time" to Row(0x50, whole(1..2), times),
         // Off clears the snooze too.
@@ -115,6 +115,7 @@ class H5600OwnBitsTest {
         // Byte 1 is the command of the write.
         "notifications.language" to Row(0x3D, mapOf(1 to 0xFF, 2 to 0x03), listOf("left_to_right", "right_to_left")),
         "notifications.off_at_night" to Row(0x3D, mapOf(1 to 0xFF, 7 to 0x07), listOf("always", "except_training", "except_night", "except_training_or_night", "off")),
+        "notifications.popup_size" to Row(0x3D, mapOf(1 to 0xFF, 17 to 0x01), listOf("simple", "full")),
         "watch.modes" to Row(0x52, whole(1..19), listOf(listOf(1, 9, 5), (1..19).toList())),
         "activities.running" to Row(0x53, whole(1..14), onOff),
         "activities.walking" to Row(0x53, whole(1..14), onOff),

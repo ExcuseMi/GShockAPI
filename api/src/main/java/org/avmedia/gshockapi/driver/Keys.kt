@@ -74,6 +74,8 @@ object Keys {
     val NOTIFICATION_LANGUAGE = Key.of<String>("notifications.language")
     /** When the watch shows no notifications: always (never quiet), except_training, except_night, except_training_or_night, off. */
     val NOTIFICATION_OFF_AT_NIGHT = Key.of<String>("notifications.off_at_night")
+    /** The size of a message's pop-up on the watch: simple (a small box over the clock, two lines) or full (the whole screen, four lines). */
+    val NOTIFICATION_POPUP_SIZE = Key.of<String>("notifications.popup_size")
 
     /** Breathing exercise length in whole minutes (H5600 family, 0x18 byte 5). */
     val BREATHING_MINUTES = Key.of<Int>("breathing.duration_min")
@@ -100,7 +102,7 @@ object Keys {
     /** "male" or "female". */
     val SEX = Key.of<String>("profile.sex")
 
-    /** The countdown timer's start time in seconds, 1 to 3599 (H5600 family, 0x18 bytes 1 to 3). */
+    /** The countdown timer's start time in seconds, 1 to 3600 (H5600 family, 0x18 bytes 1 to 3). */
     val COUNTDOWN_TIMER = Key.of<Int>("timer.countdown")
 
     /** One activity in the watch's activity list, on or off: `activities.running`, `activities.gym_workout`. */

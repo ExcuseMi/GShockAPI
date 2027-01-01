@@ -76,10 +76,11 @@ class H5600SettingsTest {
         frame(0x42, 3, 0, 0, 0, 0, 1), frame(0x42, 0, 0, 0, 0, 0, 4), frame(0x42, 0, 0, 0, 0), frame(0x42, 0x05, 0x3D, 0x11, 0x22, 0x33))
     private fun manager(cmd: Int = 0x30, lang: Int = 0x01, night: Int = 0b0000_0100, popUp: Int = 1) =
         frame(0x3D, cmd, lang, 0xA5, 0, 0, 0, night, 0, 0, 0, 0, 0, 0, 0x5A, 0, 0, popUp)
-    private val managers = listOf(manager(), manager(lang = 0xFE, night = 0xFF), manager(lang = 3, night = 0), manager(lang = 0, night = 0b1111_0101),
+    private val managers = listOf(manager(), manager(popUp = 0), manager(popUp = 0xFE), manager(lang = 0xFE, night = 0xFF), manager(lang = 3, night = 0), manager(lang = 0, night = 0b1111_0101),
         manager(lang = 0xFC, night = 0b0000_0010), frame(0x3D, 0x30, 1, 2, 3), frame(0x3D, 0x30, 1, 2, 3, 4, 5, 6))
     private val directions = mapOf(0 to "left_to_right", 1 to "right_to_left")
     private val quiets = mapOf(0 to "always", 2 to "except_training", 4 to "except_night", 6 to "except_training_or_night", 7 to "off")
+    private val popUps = mapOf(0 to "simple", 1 to "full")
     private fun raw(names: Map<Int, String>, v: Any?) = names.entries.firstOrNull { it.value == v }?.key ?: -1
     private fun profile(vararg v: Int) = ProfileCodec.flip(frame(0x45, *v))
     private val profiles = listOf(
@@ -141,9 +142,9 @@ class H5600SettingsTest {
         Oracle(Keys.WAKE_UP, PhysicalSettingsCodec.WAKE_BYTES, { f -> t(PhysicalSettingsCodec.parse(f)?.wakeUp) }, { f, v -> time(v).let { (h, m) -> PhysicalSettingsCodec.withWakeUp(f, h, m) } }, physical, times),
         Oracle(Keys.TRAINING_BACKGROUND, PhysicalSettingsCodec.BACKGROUND_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.trainingBackground?.let(backgrounds::get) },
             { f, v -> PhysicalSettingsCodec.withTrainingBackground(f, backgrounds.indexOf(v)) }, physical, backgrounds + "olympic"),
-        Oracle(Keys.HR_MAX, PhysicalSettingsCodec.MAX_HR_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.maxHr }, { f, v -> PhysicalSettingsCodec.withMaxHeartRate(f, v as Int) }, physical, listOf(99, 100, 190, 230, 231)),
+        Oracle(Keys.HR_MAX, PhysicalSettingsCodec.MAX_HR_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.maxHr }, { f, v -> PhysicalSettingsCodec.withMaxHeartRate(f, v as Int) }, physical, listOf(99, 100, 190, 220, 221, 230)),
         Oracle(Keys.HR_RESTING, PhysicalSettingsCodec.RESTING_HR_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.restingHr }, { f, v -> PhysicalSettingsCodec.withRestingHeartRate(f, v as Int) }, physical, listOf(29, 30, 60, 120, 121)),
-        Oracle(Keys.VO2MAX, PhysicalSettingsCodec.VO2MAX_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.vo2max }, { f, v -> PhysicalSettingsCodec.withVo2max(f, v as Int) }, physical, listOf(9, 10, 45, 90, 91)),
+        Oracle(Keys.VO2MAX, PhysicalSettingsCodec.VO2MAX_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.vo2max }, { f, v -> PhysicalSettingsCodec.withVo2max(f, v as Int) }, physical, listOf(9, 10, 45, 90, 95, 96)),
         Oracle(Keys.HR_MAX_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.maxHrByUser },
             { f, v -> PhysicalSettingsCodec.withByUser(f, PhysicalSettingsCodec.Measured.MAX_HR, v as Boolean) }, physical, listOf(true, false)),
         Oracle(Keys.HR_RESTING_BY_YOU, PhysicalSettingsCodec.BY_USER_BYTES, { f -> PhysicalSettingsCodec.parseBody(f)?.restingHrByUser },
@@ -177,6 +178,8 @@ class H5600SettingsTest {
             { f, v -> NotificationManagerCodec.withTextDirection(f, raw(directions, v)) }, managers, directions.values + "top_to_bottom"),
         Oracle(Keys.NOTIFICATION_OFF_AT_NIGHT, NotificationManagerCodec.QUIET_BYTES, { f -> NotificationManagerCodec.parse(f)?.quiet?.let(quiets::get) },
             { f, v -> NotificationManagerCodec.withQuiet(f, raw(quiets, v)) }, managers, quiets.values + "sometimes"),
+        Oracle(Keys.NOTIFICATION_POPUP_SIZE, NotificationManagerCodec.POP_UP_BYTES, { f -> NotificationManagerCodec.parse(f)?.popUpSize?.let(popUps::get) },
+            { f, v -> NotificationManagerCodec.withPopUpSize(f, raw(popUps, v)) }, managers, popUps.values + "medium"),
         Oracle(Keys.HEIGHT_CM, ProfileCodec.BYTES, { f -> ProfileCodec.parse(f)?.heightCm },
             { f, v -> ProfileCodec.parse(f)?.let { p -> ProfileCodec.withHeightAndWeight(f, if (p.imperialLength) Math.round((v as Int) / 2.54).toInt() else v as Int, p.weight) } },
             profiles, listOf(99, 100, 170, 183, 250, 251)),
@@ -261,6 +264,23 @@ class H5600SettingsTest {
         assertEquals(0b0000_0111, night.encode(unknownDirection, "off")!![7].toInt())
     }
 
+    /** The pop-up size: bit 0 of byte 17, written with the quiet times' command; every other byte as read. */
+    @Test fun thePopUpSizeChangesOnlyItsBitAndGoesWithTheQuietCommand() {
+        val s = driver.frameSetting(Keys.NOTIFICATION_POPUP_SIZE.id)!!
+        val before = manager(popUp = 0xF0)
+        assertEquals("simple", s.decode(before))
+        val written = s.encode(before, "full")!!
+        assertArrayEquals(manager(cmd = 0x32, popUp = 0xF1), written)
+        assertArrayEquals(manager(popUp = 0xF1), s.expectedBack(before, written))
+        assertArrayEquals(before, s.encode(before, "simple")) // the same value: nothing to write
+        assertEquals(null, s.encode(before, "medium"))
+        // An answer that ends before byte 17 has no pop-up size: not read, never written; the quiet times still are.
+        val short = before.copyOf(17)
+        assertEquals(null, s.decode(short))
+        assertEquals(null, s.encode(short, "full"))
+        assertEquals("except_night", driver.frameSetting(Keys.NOTIFICATION_OFF_AT_NIGHT.id)!!.decode(short))
+    }
+
     @Test fun theActivityListIsComparedOnItsSlotsOnly() {
         val s = driver.frameSetting("activities.running")!!
         val a = frame(0x53, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
@@ -299,6 +319,9 @@ class H5600SettingsTest {
         assertEquals(DriverResult.Ok(Unit), bound.set(Keys.HR_MAX, 185))
         assertArrayEquals(frame(0x4F, 3, 23, 15, 6, 45, 1, 185, 60, 45), watch.frames[0x4F])
         assertTrue(bound.set(Keys.HR_MAX, 250) is DriverResult.Failed)
+        assertTrue(bound.set(Keys.HR_MAX, 221) is DriverResult.Failed)
+        assertEquals(DriverResult.Ok(Unit), bound.set(Keys.VO2MAX, 95))
+        assertTrue(bound.set(Keys.VO2MAX, 96) is DriverResult.Failed)
         assertEquals(DriverResult.Ok(Unit), bound.set(Keys.HEIGHT_CM, 180))
         assertEquals(DriverResult.Ok(180), bound.get(Keys.HEIGHT_CM))
         assertEquals(DriverResult.Ok(Unit), bound.set(Keys.activity("Interval timer"), true))

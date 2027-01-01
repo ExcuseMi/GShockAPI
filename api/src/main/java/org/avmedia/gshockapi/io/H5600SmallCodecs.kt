@@ -4,12 +4,13 @@ package org.avmedia.gshockapi.io
  * The countdown timer of the H5600 family (0x18), code byte first: bytes 1, 2 and 3 are hours, minutes and seconds of the
  * timer's start time; byte 5 is the breathing exercise length in minutes (the data file's `breathing.duration_min`) and
  * byte 6 the seconds of that length (0 in practice). The watch sets the
- * timer in 1 second steps up to 60 minutes; how 60:00 is written is not known (by the layout likely `01 00 00`), so this
- * codec writes 0:01 to 59:59 with hours 0. Every other byte stays as read.
+ * timer in 1 second steps up to 60 minutes: this codec writes 0:01 to 59:59 with hours 0 and the full 60 minutes as
+ * `01 00 00`, as the layout has it (60:00 is not tried on a watch yet). A longer time the watch holds is read as it is
+ * and never written. Every other byte stays as read.
  */
 object CountdownTimerCodec {
     const val CODE = 0x18
-    val RANGE: IntRange = 1..3599
+    val RANGE: IntRange = 1..3600
     val BYTES: Set<Int> = setOf(1, 2, 3)
     const val BREATHING_MINUTES_POSITION = 5
     const val BREATHING_SECONDS_POSITION = 6
@@ -32,8 +33,8 @@ object CountdownTimerCodec {
     fun withSeconds(frame: ByteArray, seconds: Int): ByteArray? {
         if (seconds(frame) == null || seconds !in RANGE) return null
         return frame.copyOf().also {
-            it[1] = 0
-            it[2] = (seconds / 60).toByte()
+            it[1] = (seconds / 3600).toByte()
+            it[2] = (seconds % 3600 / 60).toByte()
             it[3] = (seconds % 60).toByte()
         }
     }

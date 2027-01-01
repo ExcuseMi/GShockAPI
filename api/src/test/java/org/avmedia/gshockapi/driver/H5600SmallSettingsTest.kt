@@ -37,8 +37,13 @@ class H5600SmallSettingsTest {
         assertEquals(90, s.decode(out))
         assertEquals(setOf(1, 2, 3), s.touched)
         assertNull(s.encode(timer, 0))
-        assertNull(s.encode(timer, 3600))
         assertEquals(3599, CountdownTimerCodec.seconds(CountdownTimerCodec.withSeconds(timer, 3599)!!))
+        // The full 60 minutes: one hour, no minutes, no seconds. Nothing longer is written.
+        assertArrayEquals(hex("18 01 00 00 00 03 00 00 00 00 00 00 00 00 00"), s.encode(timer, 3600))
+        assertEquals(3600, s.decode(s.encode(timer, 3600)!!))
+        assertNull(s.encode(timer, 3601))
+        // A longer time the watch holds is read as it is.
+        assertEquals(7200, s.decode(hex("18 02 00 00 00 03 00 00 00 00 00 00 00 00 00")))
         assertNull(CountdownTimerCodec.seconds(hex("18 00 3C 00")))
         assertNull(CountdownTimerCodec.seconds(hex("19 00 0A 00")))
     }

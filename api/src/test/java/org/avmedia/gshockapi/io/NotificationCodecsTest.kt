@@ -208,4 +208,22 @@ class NotificationCodecsTest {
         assertEquals(NotificationManagerCodec.Setting(0, 0, 0), NotificationManagerCodec.parse(real)) // left to right, never quiet
         assertEquals(true, NotificationManagerCodec.parse(real.copyOf(17)) != null)
     }
+
+    @Test
+    fun thePopUpSizeIsOneBitWrittenWithTheQuietCommandAndEverythingElseStays() {
+        val real = "3D 30 00 02 01 00 03 00 2F 28 00 28 00 28 00 FA 00 00".split(' ').map { it.toInt(16).toByte() }.toByteArray()
+        val full = NotificationManagerCodec.withPopUpSize(real, NotificationManagerCodec.POP_UP_FULL)!!
+        assertEquals("3D 32 00 02 01 00 03 00 2F 28 00 28 00 28 00 FA 00 01", full.joinToString(" ") { "%02X".format(it) })
+        assertEquals(NotificationManagerCodec.Setting(0, 0, 1), NotificationManagerCodec.parse(full))
+        // The value the watch has already: the frame as read, so nothing is written.
+        assertArrayEquals(real, NotificationManagerCodec.withPopUpSize(real, NotificationManagerCodec.POP_UP_SIMPLE))
+        // The other bits of the byte stay; back to simple clears only bit 0.
+        val busy = manager()
+        assertEquals(0xF0, NotificationManagerCodec.withPopUpSize(busy, 0)!![17].toInt() and 0xFF)
+        assertEquals(NotificationManagerCodec.QUIET_CHANGED, NotificationManagerCodec.withPopUpSize(busy, 0)!![1].toInt())
+        assertNull(NotificationManagerCodec.withPopUpSize(real, 2))
+        // An answer without index 16: no pop-up size, no write.
+        assertNull(NotificationManagerCodec.parse(real.copyOf(17))!!.popUpSize)
+        assertNull(NotificationManagerCodec.withPopUpSize(real.copyOf(17), 1))
+    }
 }

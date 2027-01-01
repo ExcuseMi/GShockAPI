@@ -75,10 +75,13 @@ object NotificationSoundCodec {
  * Notification manager (0x3D). Index 0: command (a read returns 0x30). Index 1 bits 0-1: text direction (0 left to
  * right, 1 right to left for Arabic; 2 exists but no screen offers it; 3 undefined); index 2-5: CJK font order; index 6
  * bits 0-2: when the watch is quiet (0 never, 2 during training, 4 at night, 6 both, 7 always: bit 0 is the main off
- * switch); index 16 bit 0: pop-up size. The app writes it only when one of its own fields changes: the whole value
- * back with index 0 = 0x31 (direction) or 0x32 (quiet times). A change to the value the watch already has returns the
- * frame unchanged, so nothing is written. A field holding a value not in [DIRECTIONS] or [QUIET] is parsed as it is
- * but never written over. Meanings from the vendor app; not tried on the watch.
+ * switch); index 16 bit 0: the size of a message's pop-up (0 simple: a small box over the clock with two lines; 1 full:
+ * the whole screen with four lines), read on a GBX-H5600 with its menu set to each. The app writes the value only when
+ * one of its own fields changes: the whole value back with index 0 = 0x31 (direction) or 0x32 (quiet times and the
+ * pop-up size: the size has no command of its own and goes with the quiet times' one). A change to the value the watch
+ * already has returns the frame unchanged, so nothing is written. A field holding a value not in [DIRECTIONS] or
+ * [QUIET] is parsed as it is but never written over. An answer that ends before index 16 has no pop-up size: it reads
+ * as null and is never written. The writes are not tried on the watch.
  */
 object NotificationManagerCodec {
     const val CODE = 0x3D
@@ -87,6 +90,11 @@ object NotificationManagerCodec {
     const val READ_COMMAND = 0x30
     const val DIRECTION_CHANGED = 0x31
     const val QUIET_CHANGED = 0x32
+    /** The pop-up size is written with the quiet times' command. */
+    const val POP_UP_CHANGED = QUIET_CHANGED
+    private const val POP_UP_INDEX = 16
+    const val POP_UP_SIMPLE = 0
+    const val POP_UP_FULL = 1
 
     /** The text directions that may be written: 0 left to right, 1 right to left. */
     val DIRECTIONS: List<Int> = listOf(0, 1)
@@ -120,10 +128,20 @@ object NotificationManagerCodec {
         return Frame.withBytes(frame, mapOf(0 to QUIET_CHANGED, 6 to ((flags and 7.inv()) or value)))
     }
 
+    /** [frame] with the pop-up size [size] ([POP_UP_SIMPLE] or [POP_UP_FULL]); the other bits of its byte and every other field stay. */
+    fun withPopUpSize(frame: ByteArray, size: Int): ByteArray? {
+        val current = parse(frame)?.popUpSize ?: return null
+        if (size != POP_UP_SIMPLE && size != POP_UP_FULL) return null
+        if (size == current) return frame.copyOf()
+        val flags = Frame.u8(frame, POP_UP_INDEX) ?: return null
+        return Frame.withBytes(frame, mapOf(0 to POP_UP_CHANGED, POP_UP_INDEX to ((flags and 1.inv()) or size)))
+    }
+
     /** What the watch returns after the write: the same value with the command byte it reports on a read. */
     fun expectedBack(before: ByteArray, written: ByteArray): ByteArray =
         written.copyOf().also { if (before.size > 1 && it.size > 1) it[1] = before[1] }
 
     val DIRECTION_BYTES: Set<Int> = setOf(1, 2)
     val QUIET_BYTES: Set<Int> = setOf(1, 7)
+    val POP_UP_BYTES: Set<Int> = setOf(1, 17)
 }
