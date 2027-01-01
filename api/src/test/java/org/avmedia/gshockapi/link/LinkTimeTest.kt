@@ -177,6 +177,79 @@ class LinkTimeTest {
         assertEquals(emptyList<String>(), gattB.writes())
     }
 
+    /** The setup's time write takes the phone's zone of that moment, not the one the link had from before. */
+    @Test fun theSetupsTimeWriteUsesThePhonesZoneOfNow(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        watch(a, gatt)
+        a.time.setTimezone("Asia/Tokyo")
+        val before = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/London"))
+        try {
+            a.connection.setup.timeWriter {}
+            waitUntil("the time written after the setup", 10_000) { gatt.writes().any { it.startsWith("w 09 ") } }
+            assertEquals("Europe/London", a.time.timeZone)
+            // The home city is London's name, not Tokyo's.
+            assertTrue(gatt.writes().toString(), gatt.writes().any { it.startsWith("w 1F 00 4C 4F 4E 44 4F 4E") })
+        } finally {
+            java.util.TimeZone.setDefault(before)
+        }
+    }
+
+    /** [gatt] plays a watch whose second city is [city] (its name's bytes), or that refuses that read when it is null. */
+    private fun watchWithCity(link: WatchLink, gatt: FakeGatt, city: () -> String?) {
+        gatt.onWrite = { frame ->
+            val code = frame[0].toInt() and 0xFF
+            val reply = replies[code]
+            if (frame.size == 2 && reply != null) {
+                val second = code == 0x1F && frame[1].toInt() == 1
+                val hex = if (!second) reply.format(frame[1].toInt() and 0xFF) else city()?.let { "1F 01 $it 00 00 00 00 00 00 00 00 00 00 00 00 00" } ?: "FF 81"
+                watches.launch { delay(5); answer(link, hex) }
+            }
+        }
+    }
+
+    private fun cityWrites(gatt: FakeGatt) = gatt.writes().filter { it.startsWith("w 1F 01 ") }.map { it.removePrefix("w 1F 01 ").take(14) }
+
+    /** A city changed on the watch between two syncs of one link is not written back as it was at the first. */
+    @Test fun aLaterSyncOfTheSameLinkWritesBackWhatTheWatchHasNow(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        var city: String? = "54 4F 4B 59 4F"
+        watchWithCity(a, gatt) { city }
+        withTimeout(10_000) { a.time.set(timeMs = 0L) }
+        // Right after it (the setup's sync and the app's at one connection): no second read.
+        withTimeout(10_000) { a.time.set(timeMs = 0L) }
+        assertEquals("one read shared by both", 1, gatt.writes().count { it == "w 1F 01" })
+        a.time.syncShareMs = 0
+        city = "50 41 52 49 53"
+        withTimeout(10_000) { a.time.set(timeMs = 0L) }
+        assertEquals("54 4F 4B 59 4F", cityWrites(gatt).first())
+        assertEquals("the city the watch has now", "50 41 52 49 53", cityWrites(gatt).last())
+        // The watch refuses the read at a later sync: the value of before, and the time is still written.
+        city = null
+        val times = gatt.writes().count { it.startsWith("w 09 ") }
+        withTimeout(10_000) { a.time.set(timeMs = 0L) }
+        assertEquals("50 41 52 49 53", cityWrites(gatt).last())
+        assertEquals(times + 1, gatt.writes().count { it.startsWith("w 09 ") })
+    }
+
+    /** The link drops while the time waits for its second: that stamp never goes out on the next link. */
+    @Test fun aTimeStampedBeforeADropIsNotWrittenOnTheNextLink(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        var dropped = false
+        val sent = a.time.writeTimeOnSecond {
+            if (!dropped) { dropped = true; a.onGattLost() }
+            System.currentTimeMillis()
+        }
+        watches.launch { delay(100); a.onGattReady() }
+        val outcome = withTimeout(10_000) { sent.await() }
+        assertTrue(outcome.toString(), outcome is JobOutcome.Failed)
+        delay(300)
+        assertTrue(gatt.writes().toString(), gatt.writes().none { it.startsWith("w 09 ") })
+    }
+
     private val reports = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     private fun hearReports() {

@@ -98,15 +98,36 @@ class LinkTime internal constructor(private val link: WatchLink) {
      * within [syncReadLimitMs] it ends with [TimeSyncFailed]. Before, it waited for ever, the time was never written on
      * that link, no line said so and every later sync waited behind it.
      */
-    private suspend fun syncRead(answer: LinkAnswer<String>, key: String): String =
-        link.cache.request(key) { k ->
-            kotlinx.coroutines.withTimeoutOrNull(syncReadLimitMs) {
-                answer.askOrFail { fail ->
-                    val sent = link.command(GetSetMode.GET, IOFunctional.toCasioCmd(k))
-                    sent.invokeOnCompletion { failureOf(sent)?.let { fail(TimeSyncFailed("read ${k.uppercase()}: $it")) } }
-                }
-            } ?: throw TimeSyncFailed("read ${k.uppercase()}: no answer within ${syncReadLimitMs / 1000} s")
+    private suspend fun syncRead(answer: LinkAnswer<String>, key: String): String {
+        // A value of this link read longer ago is asked again: written back as it was kept, it undid a city or a DST
+        // setting changed on the watch since. Two syncs at one connection still share one read.
+        val kept = link.cache.getOrNull<String>(key)
+        val fresh = syncReadAt[key.uppercase()]?.let { System.nanoTime() - it <= syncShareMs * 1_000_000L } == true
+        if (kept != null && !fresh) link.cache.remove(key)
+        return try {
+            link.cache.request(key) { k ->
+                (kotlinx.coroutines.withTimeoutOrNull(syncReadLimitMs) {
+                    answer.askOrFail { fail ->
+                        val sent = link.command(GetSetMode.GET, IOFunctional.toCasioCmd(k))
+                        sent.invokeOnCompletion { failureOf(sent)?.let { fail(TimeSyncFailed("read ${k.uppercase()}: $it")) } }
+                    }
+                } ?: throw TimeSyncFailed("read ${k.uppercase()}: no answer within ${syncReadLimitMs / 1000} s"))
+                    .also { syncReadAt[k.uppercase()] = System.nanoTime() }
+            }
+        } catch (e: TimeSyncFailed) {
+            // Not answered now: the value of before, so the time is still written.
+            if (kept == null || fresh) throw e
+            link.cache.put(key, kept)
+            ConnectionKeepAlive.log("time update: ${key.uppercase()} not read again (${e.message}), the value read earlier on this link is used")
+            kept
         }
+    }
+
+    /** When each value of the time sync was last read from the watch on this link, by key. */
+    private val syncReadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** How long a value read for a time sync is shared with the next sync of this link; a test seam. */
+    @Volatile internal var syncShareMs: Long = 30_000L
 
     /** Why a command did not get through, null when it did. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -211,7 +232,11 @@ class LinkTime internal constructor(private val link: WatchLink) {
         var ackMs: Long? = null
         val sent = link.command(GetSetMode.SET, CasioConstants.CHARACTERISTICS.CASIO_CURRENT_TIME.code, onAck = { ackMs = it; lead.add(it) }) {
             leadMs = lead.ms()
-            val s = stampOnSecond(now, leadMs).also { stamp = it }
+            val drops = link.drops
+            val s = stampOnSecond(now, leadMs)
+            // The link dropped in the wait for the second: the frame would go out on the next link with this stamp.
+            if (link.drops != drops) throw TimeSyncFailed("the link dropped while the time was stamped")
+            stamp = s
             TimeIOFunctional.buildTimeCommand(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(s.ms), zone.casioZone.zoneId))
         }
         sent.invokeOnCompletion {

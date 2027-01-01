@@ -246,6 +246,8 @@ class WatchLink internal constructor(
                 try {
                     // One more try when a read or the write did not get through and the watch is still there.
                     for (attempt in 1..TIME_WRITE_TRIES) {
+                        // The phone's zone of now: a link that outlived a change of zone wrote the zone it was made in.
+                        time.setTimezone(java.util.TimeZone.getDefault().id)
                         val failed = runCatching { time.set() }.exceptionOrNull() ?: break
                         ConnectionKeepAlive.log("time write failed (try $attempt of $TIME_WRITE_TRIES): ${failed.message}")
                         if (attempt == TIME_WRITE_TRIES || state.value != LinkState.READY) break
