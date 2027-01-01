@@ -800,7 +800,10 @@ data object WatchInfo {
 
     private val h5600FamilyNames = setOf("DW-H5600", "DW-GH5600", "GM-H5600", "GBX-H5600")
 
-    /** True when [watchName] is one of the exact H5600-family models supported by the app. */
+    /**
+     * True when [watchName] is one of the exact H5600-family names of this table. The DW-GH5600 is among them by name
+     * only (module 3590, not tried on a watch): an app decides itself which of these it works with.
+     */
     fun isH5600Family(watchName: String): Boolean = modelNameOf(watchName).uppercase() in h5600FamilyNames
 
     /** Look up whether a watch model is always-connected by device name. */
