@@ -75,6 +75,27 @@ class NotificationLinkDropTest {
         assertTrue(TestLog.recentEvents().toString(), TestLog.recentEvents().any { it.contains("link ended, 0 notifications were sent since the last link") })
     }
 
+    /** A pause the watch said on a link that dropped does not hold the texts of the next link; each goes out once. */
+    @Test fun aPauseSaidBeforeADropDoesNotHoldTheNextLink(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val link = readyLink(links, "P", gatt)
+        link.notifications.sender.holdPollMs = 5
+        link.notifications.gate.onManager("3D 10")
+        link.onGattLost()
+        link.onGattReady().await()
+        val before = gatt.writes().size
+        val outcome = withTimeout(5_000) { link.notifications.sender.send(ByteArray(10) { 7 }).await() }
+        assertEquals(NotificationSender.Outcome.SENT, outcome)
+        assertEquals(1, gatt.writes().size - before)
+        // The watch's start command after it: the library sends nothing again by itself.
+        link.notifications.gate.onManager("3D 01 00 02")
+        delay(200)
+        assertEquals(1, gatt.writes().size - before)
+        // A pause on this link still holds.
+        link.notifications.gate.onManager("3D 10")
+        assertTrue(link.notifications.sender.waits())
+    }
+
     @Test fun aDropAfterTheFirstChunkSendsTheWholeTextOnceMoreOnTheNextLink(): Unit = runBlocking {
         val gatt = FakeGatt()
         val link = readyLink(links, "A", gatt)

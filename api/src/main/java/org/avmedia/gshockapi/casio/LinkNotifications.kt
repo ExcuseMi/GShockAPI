@@ -33,6 +33,7 @@ class LinkNotifications internal constructor(link: org.avmedia.gshockapi.link.Wa
      * current notifications again after every new link), so the count of what this link carried is said once here.
      */
     fun linkEnded() {
+        gate.linkEnded()
         val n = sender.takeSentCount()
         runCatching { onLinkEnded?.invoke() }
         ConnectionKeepAlive.log("link ended, $n notification${if (n == 1) " was" else "s were"} sent since the last link" + if (n > 0) " (the watch's list is empty after a new link until they are sent again)" else "")
@@ -67,6 +68,11 @@ class LinkNotificationGate internal constructor() {
     fun reset() {
         command = -1
         mtu = 0
+    }
+
+    /** The link ended: a pause the watch said on it does not hold for the next one (before the first command sending is allowed). */
+    fun linkEnded() {
+        command = -1
     }
 
     /** An unasked `3D command ...` from the watch. The value of our own read (`3D 30 ...`) is not a command and is ignored. */
