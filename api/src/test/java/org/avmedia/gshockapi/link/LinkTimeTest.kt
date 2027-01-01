@@ -177,6 +177,25 @@ class LinkTimeTest {
         assertEquals(emptyList<String>(), gattB.writes())
     }
 
+    /** The setup's time write takes the phone's zone of that moment, not the one the link had from before. */
+    @Test fun theSetupsTimeWriteUsesThePhonesZoneOfNow(): Unit = runBlocking {
+        val gatt = FakeGatt()
+        val a = readyLink(links, "A", gatt)
+        watch(a, gatt)
+        a.time.setTimezone("Asia/Tokyo")
+        val before = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/London"))
+        try {
+            a.connection.setup.timeWriter {}
+            waitUntil("the time written after the setup", 10_000) { gatt.writes().any { it.startsWith("w 09 ") } }
+            assertEquals("Europe/London", a.time.timeZone)
+            // The home city is London's name, not Tokyo's.
+            assertTrue(gatt.writes().toString(), gatt.writes().any { it.startsWith("w 1F 00 4C 4F 4E 44 4F 4E") })
+        } finally {
+            java.util.TimeZone.setDefault(before)
+        }
+    }
+
     private val reports = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     private fun hearReports() {
