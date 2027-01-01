@@ -50,7 +50,7 @@ class WatchQueue(
     /** The DW-H5600 family's answer lengths apply to this watch: its link's own model decides ([CommandTable.layoutsApply] for a test). */
     private val layouts: () -> Boolean = { CommandTable.layoutsApply() },
 ) {
-    private class Item(val handle: GetSetMode, val data: ByteArray) {
+    private class Item(val handle: GetSetMode, val data: ByteArray, val wanted: () -> Boolean) {
         val done = CompletableDeferred<Outcome>()
     }
 
@@ -66,9 +66,9 @@ class WatchQueue(
         scope.launch { for (item in items) item.done.complete(runOne(item)) }
     }
 
-    /** Puts the frame at the end of the queue. The result completes when the request is done. */
-    fun enqueue(handle: GetSetMode, data: ByteArray): Deferred<Outcome> {
-        val item = Item(handle, data.copyOf())
+    /** Puts the frame at the end of the queue. The result completes when the request is done. Not [wanted] any more at its turn: it fails, nothing written. */
+    fun enqueue(handle: GetSetMode, data: ByteArray, wanted: () -> Boolean = { true }): Deferred<Outcome> {
+        val item = Item(handle, data.copyOf(), wanted)
         if (items.trySend(item).isFailure) item.done.complete(Outcome.failed("queue closed"))
         return item.done
     }
@@ -104,7 +104,7 @@ class WatchQueue(
     }
 
     private suspend fun runOne(item: Item): Outcome =
-        try {
+        if (!item.wanted()) Outcome.failed("not wanted any more") else try {
             when (val verdict = CommandTable.check(item.handle, item.data)) {
                 is Verdict.Reject -> {
                     Timber.w("Watch request refused: ${verdict.reason}")

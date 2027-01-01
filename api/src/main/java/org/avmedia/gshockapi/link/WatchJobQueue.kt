@@ -82,6 +82,14 @@ class WatchJobQueue internal constructor(
     fun <T> submit(spec: JobSpec, block: suspend JobScope.() -> T): Deferred<JobOutcome<T>> =
         start(spec, spec.priority.ordinal, setup = false, block)
 
+    /**
+     * One write between two frames of the transfer that holds the link now ([JobPriority.BACKGROUND]); the transfer keeps
+     * the link and its frames keep their order. Null, nothing sent: no transfer holds it, a job of its own gets its turn.
+     */
+    internal fun besideTransfer(handle: GetSetMode, data: ByteArray, wanted: () -> Boolean): Deferred<Outcome>? = synchronized(lock) {
+        if (_state.value == LinkState.READY && holder?.spec?.priority == JobPriority.BACKGROUND) frames().enqueue(handle, data, wanted) else null
+    }
+
     /** The GATT is up: the setup runs first, and alone; then the link is ready. A setup still running is ended first. */
     internal fun linkUp(setup: suspend JobScope.() -> Unit): Deferred<JobOutcome<Unit>> {
         val generation: Long

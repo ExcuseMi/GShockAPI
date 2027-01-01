@@ -514,7 +514,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
 
     /** Takes the notification with [id] off the watch's list (the delete frame); the outcome as for a text. */
     suspend fun deleteAppNotification(id: Int): NotificationSender.Outcome =
-        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id), urgent = id in urgentIds).awaitOrDrop()
+        queueFrame(AppNotificationIOFunctional.encodeDeletePacket(id), urgent = id in urgentIds, ringing = urgentIds[id] == true).awaitOrDrop()
 
     /**
      * Sends [notification] again under its own id (not 0): its delete frame, then the notification, as one unit
@@ -580,23 +580,24 @@ class WatchApi internal constructor(private val link: WatchLink) {
         NotificationIds.assign(notification).let { n ->
             val urgent = n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL || n.type == org.avmedia.gshockapi.NotificationType.PHONE_CALL_URGENT
             // Remembered before it waits: a delete right behind it takes the same line.
-            if (urgent) urgentIds[n.id] = Unit
-            queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(n), urgent)
+            if (urgent) urgentIds[n.id] = n.ringing
+            queueFrame(AppNotificationIOFunctional.encodeNotificationPacket(n), urgent, ringing = n.ringing)
         }
 
     /**
      * The ids that went out as a call (calls, and the buzzes sent as one): these and their deletes wait for no other
-     * notification ([org.avmedia.gshockapi.casio.LinkNotificationSender.send]). The newest [URGENT_IDS] of them.
+     * notification ([org.avmedia.gshockapi.casio.LinkNotificationSender.send]). The newest [URGENT_IDS] of them;
+     * true: a call that rang ([AppNotification.ringing]).
      */
-    private val urgentIds: MutableMap<Int, Unit> = java.util.Collections.synchronizedMap(object : LinkedHashMap<Int, Unit>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Unit>?) = size > URGENT_IDS
+    private val urgentIds: MutableMap<Int, Boolean> = java.util.Collections.synchronizedMap(object : LinkedHashMap<Int, Boolean>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Boolean>?) = size > URGENT_IDS
     })
 
-    private fun queueFrame(encoded: ByteArray, urgent: Boolean = false): Deferred<NotificationSender.Outcome> {
+    private fun queueFrame(encoded: ByteArray, urgent: Boolean = false, ringing: Boolean = false): Deferred<NotificationSender.Outcome> {
         val encrypted = AppNotificationIOFunctional.xorEncodeBuffer(encoded, 0xFF)
         val sender = link.notifications.sender
         sender.spacingMs = if (protocol === H5600Protocol) H5600_TEXT_SPACING_MS else TEXT_SPACING_MS
-        return sender.send(encrypted, urgent)
+        return sender.send(encrypted, urgent, ringing)
     }
 
     /** True when this watch shows phone notifications (its model has them and, once known, the characteristic is there). */

@@ -33,6 +33,8 @@ data class AppNotification(
     val alert: Boolean = true,
     /** What the sender knows it by (the phone's notification key); not sent to the watch. */
     val key: String? = null,
+    /** A call that rings now: it, and its delete, go out while a LifeLog or workout read runs too, every other text waits for the end of one. Not sent to the watch. */
+    val ringing: Boolean = false,
 ) {
     companion object {
         private const val MAX_TEXT_BYTES = 193

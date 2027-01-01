@@ -118,7 +118,7 @@ When the watch sends data back via GATT notifications:
 
 ### B. App Notifications Flow (`NotificationSender` & `AppNotificationIO`)
 1. **Encoding & ID Assignment**: `AppNotificationIO` assigns a 4-byte frame ID (`NotificationIds`), formats header bytes and UTF-8 strings (truncated to max length safeguards), and applies XOR obfuscation.
-2. **Gating Check**: `NotificationGate` inspects watch control commands (`0x3D`) to pause delivery during active health/workout syncs.
+2. **Gating Check**: `NotificationGate` inspects watch control commands (`0x3D`) to pause delivery during active health/workout syncs. A text also waits for the end of a LifeLog or workout read, except one marked `ringing` (and its delete): that goes between two frames of the read.
 3. **Chunking & Spaced Delivery**: `NotificationSender` chunks the payload according to negotiated MTU (`mtu - 4`) and sends chunks spaced by model-specific intervals (`2,000ms` for DW-H5600, `500ms` for standard models).
 4. **Outcome Status**: `sendAppNotificationAndWait()` suspends until every chunk receives write acknowledgement, returning an explicit `Outcome` (`SENT`, `HELD_TOO_LONG`, `WRITE_FAILED`, or `EMPTY`).
 
