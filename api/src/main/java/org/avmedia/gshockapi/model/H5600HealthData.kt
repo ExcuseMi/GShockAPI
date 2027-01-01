@@ -52,6 +52,11 @@ data class H5600HealthData(
      * carries only the slots since the last read; the app lays them over the stored day.
      */
     val heartRateSlots: List<HeartRateSlot> = emptyList(),
+    /**
+     * Still or moving per minute from section 0x56, oldest first, watch local time. A read carries only the minutes since
+     * the last read.
+     */
+    val minuteStates: List<MinuteState> = emptyList(),
     /** The times the watch gave its step reminder on the read's day (watch local time), in order. */
     val stepReminders: List<java.time.LocalTime> = emptyList(),
 )
@@ -76,6 +81,26 @@ data class HeartRateSlot(
     val bpm: Int,
     val reliability: Int? = null,
 )
+
+/**
+ * One minute of section 0x56: its start (watch local time), its [code] (the record's first byte: [STILL], [MOVING], or
+ * a code that is not known yet, kept as the watch sent it) and the record's other two bytes as they are ([raw], low
+ * byte first; their meaning is not known).
+ */
+@Keep
+data class MinuteState(
+    val time: java.time.LocalDateTime,
+    val code: Int,
+    val raw: Int = 0,
+) {
+    companion object {
+        /** The wrist was still in this minute. */
+        const val STILL = 0x10
+
+        /** The wrist was not still in this minute. */
+        const val MOVING = 0x20
+    }
+}
 
 /** The newest closed day in the older shape: steps and energy in kcal. [restingCalories] has no source and stays null. */
 @Keep

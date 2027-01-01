@@ -41,6 +41,8 @@ import java.time.ZoneOffset
  * - Current stats (0x65) are tagged groups: 0x62 at body offset 15 holds seven h:m:s activity times (see
  *   [ActivitySeconds]), 0x5E at 87 the daily max, min and resting heart rate as u16 LE (offsets 88, 90 and 92).
  *   Heart-rate samples (0x52) are 4-byte records whose first byte is bpm.
+ * - The minute records (0x56) are 3 bytes per minute, newest first; the first byte is 0x10 for a minute the wrist was
+ *   still and 0x20 for one it was not (other codes are not known and are passed on as they are).
  * - Closed days (0x63) are records of [CLOSED_DAY_BYTES] each, decoded by [closedDays].
  * - Group 0x61 (in 0x65 and in each closed day) holds 24 (hour, minute) BCD pairs: the times of the day's step reminders.
  */
@@ -91,6 +93,8 @@ object H5600HealthDecoder {
     private const val TAG_CURRENT_STATS = 0x65
     private const val TAG_SLEEP_STAGES = 0x53
     private const val STAGES_MAX_HOURS = 24L
+    private const val TAG_MINUTES = 0x56
+    private const val MINUTE_RECORD_SIZE = 3
     private const val TAG_STAIRS = 0x57
     private const val TAG_BREATHING = 0x58
     private const val TAG_SPO2 = 0x59
@@ -371,6 +375,7 @@ object H5600HealthDecoder {
                         zone = zone,
                     ).copy(cardioNow = H5600CurrentValues.cardio(currentStats, localTime.toLocalDate())),
                 heartRateSlots = heartRateSlots(stream, spans, utcTime, zone),
+                minuteStates = minuteStates(stream, spans, utcTime, zone),
                 stepReminders = H5600CurrentValues.stepReminders(currentStats),
                 dailySummary = closed.lastOrNull()?.let { d ->
                     d.steps?.let { DailySummary(it.toLong(), (d.energyKcal ?: 0).toLong(), null) }
@@ -610,6 +615,30 @@ object H5600HealthDecoder {
             val reliability = (body[i * RECORD_SIZE + 1].toInt() and 0xFF).takeIf { it in HR_RELIABILITY_STEPS }
             val time = first.minusMinutes(HR_SLOT_MINUTES * i).atZoneSameInstant(zone).toLocalDateTime()
             org.avmedia.gshockapi.model.HeartRateSlot(time, bpm, reliability)
+        }.reversed()
+    }
+
+    /**
+     * Section 0x56 as one record per minute, [MINUTE_RECORD_SIZE] bytes each: newest record first, record i is the
+     * minute i before the header time's minute, as the other sections run. The first byte is the minute's code
+     * ([org.avmedia.gshockapi.model.MinuteState.STILL], [org.avmedia.gshockapi.model.MinuteState.MOVING]; any other
+     * code is kept as it is), the other two bytes are kept raw. Oldest first.
+     */
+    private fun minuteStates(
+        stream: ByteArray,
+        spans: Map<Int, IntRange>,
+        utcTime: OffsetDateTime,
+        zone: ZoneId,
+    ): List<org.avmedia.gshockapi.model.MinuteState> {
+        val body = frameBody(stream, spans, TAG_MINUTES) ?: return emptyList()
+        val first = utcTime.withSecond(0).withNano(0)
+        return (0 until body.size / MINUTE_RECORD_SIZE).map { i ->
+            val at = i * MINUTE_RECORD_SIZE
+            org.avmedia.gshockapi.model.MinuteState(
+                first.minusMinutes(i.toLong()).atZoneSameInstant(zone).toLocalDateTime(),
+                body[at].toInt() and 0xFF,
+                (body[at + 1].toInt() and 0xFF) or ((body[at + 2].toInt() and 0xFF) shl 8),
+            )
         }.reversed()
     }
 

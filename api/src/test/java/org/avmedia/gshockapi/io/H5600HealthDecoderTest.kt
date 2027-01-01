@@ -104,6 +104,25 @@ class H5600HealthDecoderTest {
         assertEquals(4, data.hourlyIntervals.size)
     }
 
+    /** Made-up minutes: section 0x56, 3 bytes a minute, newest first; still, moving and a code that is not known. */
+    @Test
+    fun theMinuteRecordsAreStillOrMovingPerMinuteOldestFirst() {
+        val minutes = frame(0x56, listOf(byteArrayOf(0x20, 0x01, 0x02), byteArrayOf(0x10, 0, 0), byteArrayOf(0x10, 0, 0), byteArrayOf(0x37, 0x7F, 0)))
+        // 04:01 UTC on 27 October = 00:01 in Toronto: the minutes 00:01, 00:00, 23:59 and 23:58 of the day before.
+        val head = header(steps = 0, energy = 0, utc = byteArrayOf(26, 10, 27, 4, 1))
+        val states = H5600HealthDecoder.decode(notifications(head, minutes), mapOf(0x56 to 4 * 3 + 5), zone)!!.h5600!!.minuteStates
+        assertEquals(
+            listOf(LocalDateTime.of(2026, 10, 26, 23, 58), LocalDateTime.of(2026, 10, 26, 23, 59), LocalDateTime.of(2026, 10, 27, 0, 0), LocalDateTime.of(2026, 10, 27, 0, 1)),
+            states.map { it.time },
+        )
+        assertEquals(listOf(0x37, 0x10, 0x10, 0x20), states.map { it.code })
+        assertEquals(listOf(0x7F, 0, 0, 0x0201), states.map { it.raw })
+        assertEquals(org.avmedia.gshockapi.model.MinuteState.STILL, states[1].code)
+        assertEquals(org.avmedia.gshockapi.model.MinuteState.MOVING, states[3].code)
+        // A read without the section has none.
+        assertEquals(emptyList<Any>(), H5600HealthDecoder.decode(notifications(head), emptyMap(), zone)!!.h5600!!.minuteStates)
+    }
+
     /** A read at [utc] (year-2000, month, day, hour, minute) with [count] step slots of 10 and energy slots of 1 kcal. */
     private fun evenRead(utc: ByteArray, count: Int, zone: ZoneId) =
         H5600HealthDecoder.decode(
