@@ -33,6 +33,9 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         /** No settings code: a workout read asks [WatchQuiet] as a read of anything but `0x28`. */
         private const val NO_CODE = -1
 
+        /** The name a workout read runs under on the link: its job, its transfer channels and its hold of the short interval. */
+        private const val WORKOUT_READ = "workout read"
+
         /** After a failed read an automatic one waits this long; the button always reads (no retry storm). */
         const val RETRY_AFTER_FAIL_MS = 10 * 60_000L
 
@@ -120,10 +123,13 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
     private val lastCheck = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
-     * Why the hourly look after a LifeLog read is held back now (the app's words for the log); null: it may run. Set by
-     * the app; workouts the watch flags (`0x28` index 6) are read anyway.
+     * Why the look without the flag after a LifeLog read is held back now (the app's words for the log); null: it may
+     * run. Set by the app; workouts the watch flags (`0x28` index 6) are read anyway.
      */
     @Volatile var hourlyHold: () -> String? = { null }
+
+    /** True while the app is open: the look without the flag is then due every [WorkoutReadTrigger.OPEN_EVERY_MS]. Set by the app. */
+    @Volatile var appOpen: () -> Boolean = { false }
 
     /** Per watch: the hold already logged, so a held look is one line until it changes. */
     private val heldSaid = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -137,14 +143,35 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         if (sink == null) return
         val flag = WorkoutReadTrigger.flagOf(condition)
         val held = if (WorkoutReadTrigger.waiting(flag)) null else runCatching { hourlyHold() }.getOrNull()
-        if (held != null && WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs)) {
-            if (heldSaid.put(watch(), held) != held) log("Workout read after the LifeLog read: hourly check held back ($held, index 6 is $flag)")
+        val open = runCatching { appOpen() }.getOrDefault(false)
+        val every = if (open) WorkoutReadTrigger.OPEN_EVERY_MS else WorkoutReadTrigger.CHECK_EVERY_MS
+        if (held != null && WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs, every)) {
+            if (heldSaid.put(watch(), held) != held) log("Workout read after the LifeLog read: look without the flag held back ($held, index 6 is $flag)")
             return
         }
         if (held == null) heldSaid.remove(watch())
-        if (!WorkoutReadTrigger.shouldDownload(flag, lastCheckMs, nowMs)) return
-        log("Workout read after the LifeLog read: " + if (WorkoutReadTrigger.waiting(flag)) "0x28 index 6 is $flag" else "hourly check (index 6 is $flag)")
+        if (!WorkoutReadTrigger.shouldDownload(flag, lastCheckMs, nowMs, everyMs = every)) return
+        val why = if (lastCheckMs == null) "the first since the app started" else "the last one over ${every / 3_600_000L} h ago" + if (open) ", the app is open" else ""
+        log("Workout read after the LifeLog read: " + if (WorkoutReadTrigger.waiting(flag)) "0x28 index 6 is $flag" else "look without the flag (index 6 is $flag, $why)")
         scope.launch { download() }
+    }
+
+    /**
+     * The app, or its Workouts page ([page]), was opened: a look now, flag or not, when the last one ended over
+     * [WorkoutReadTrigger.OPENED_EVERY_MS] ago. Without [page] the app's hold counts ([hourlyHold]: the quiet night).
+     * An automatic read: it says nothing on a page, waits for its turn and leaves a busy watch alone. True when it started.
+     */
+    fun opened(page: Boolean, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (sink == null || isActive) return false
+        if (!WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs, WorkoutReadTrigger.OPENED_EVERY_MS)) return false
+        val what = if (page) "the Workouts page was opened" else "the app was opened"
+        if (!page) runCatching { hourlyHold() }.getOrNull()?.let { held ->
+            if (heldSaid.put(watch(), held) != held) log("Workout read: look without the flag held back ($held, $what)")
+            return false
+        }
+        log("Workout read: look without the flag ($what, " + (if (lastCheckMs == null) "the first since the app started" else "the last one over ${WorkoutReadTrigger.OPENED_EVERY_MS / 60_000L} min ago") + ")")
+        scope.launch { download() }
+        return true
     }
 
     /** A test seam for the back-off. */
@@ -161,6 +188,11 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
 
     internal fun resetBackoff() {
         lastFail.clear()
+    }
+
+    /** A test seam: the connected watch's last finished download ended at [ms]. */
+    internal fun lookedAt(ms: Long) {
+        lastCheck[watch()] = ms
     }
 
     /**
@@ -294,18 +326,21 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         }
         // In a job on the link: it gives way to a tap, a notification or a command after each block chain.
         if (job != null) return transfer(script ?: JobWorkoutLink(job)).run()
-        return when (val out = link.transfer("workout read", JOB_DEADLINE_MS, quiet = true) {
-            link.transferChannels.open("workout read")
-            val own = JobWorkoutLink(this)
-            val run = transfer(script ?: own)
-            run.run().also {
-                // Its close sequence ran in the transfer; a read that failed leaves the channels on.
-                if (it.error == null && run.closeAnswered && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
-                    own.written()
-                    link.transferChannels.close("workout read")
+        // A transfer: it asks for the short interval itself (its settings reads ask none, [org.avmedia.gshockapi.link.LinkSpeedHold]).
+        return when (val out = link.fast.hold(WORKOUT_READ) {
+            link.transfer(WORKOUT_READ, JOB_DEADLINE_MS, quiet = true) {
+                link.transferChannels.open(WORKOUT_READ)
+                val own = JobWorkoutLink(this)
+                val run = transfer(script ?: own)
+                run.run().also {
+                    // Its close sequence ran in the transfer; a read that failed leaves the channels on.
+                    if (it.error == null && run.closeAnswered && TransferEndLink.endingNow() == LifeLogEnding.CLOSE_AND_OFF) {
+                        own.written()
+                        link.transferChannels.close(WORKOUT_READ)
+                    }
                 }
-            }
-        }.await()) {
+            }.await()
+        }) {
             is JobOutcome.Done -> out.value
             is JobOutcome.Failed -> WorkoutRunResult(0, "The workout read ended: ${out.detail}")
         }

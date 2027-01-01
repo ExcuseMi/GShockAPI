@@ -72,7 +72,7 @@ class WatchApi internal constructor(private val link: WatchLink) {
     suspend fun initialize(): InitCheck.Decision = initialize(linkNumber)
 
     /** The number of this watch's link now: every link that comes up, and every end of one, has another. */
-    internal val linkNumber: Int get() = link.connection.setup.linkNumber
+    val linkNumber: Int get() = link.connection.setup.linkNumber
 
     /** Whether the link [number] is still the one up. */
     private fun isOn(number: Int): Boolean =
@@ -292,11 +292,47 @@ class WatchApi internal constructor(private val link: WatchLink) {
     }
 
     /**
-     * Holds back this watch's hourly workout look after a LifeLog read while [reason] (given this watch's address, else
-     * its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
+     * Runs [block] with the short connection interval asked for at once and held until it ends ([what]: its name in
+     * the log): for a few reads and writes that must not go at the watch's idle rhythm (a wake-up alarm written).
+     * Single settings reads and writes ask for none by themselves ([org.avmedia.gshockapi.link.LinkSpeedHold]).
+     */
+    suspend fun <T> withShortInterval(what: String, block: suspend () -> T): T = link.fast.hold(what, block = block)
+
+    /**
+     * Keeps this watch's short connection interval for work that goes by the clock (a wake-up that rings) until the
+     * handle is closed or [maxMs] passed: [org.avmedia.gshockapi.link.LinkSpeedHold.keep]. Close it on every way out.
+     */
+    fun keepShortInterval(what: String, maxMs: Long): AutoCloseable = link.fast.keep(what, maxMs)
+
+    /**
+     * [looks]: the settings read that starts now is a page's a person opened and waits for; its row of reads asks for
+     * the short interval at its second read. Asked in the coroutine of each read.
+     */
+    fun pageReads(looks: () -> Boolean) {
+        link.fast.personLooks = looks
+    }
+
+    /**
+     * The app, or its Workouts page ([page]), was opened: this watch is looked at for workouts now, flag or not, when
+     * its last look ended over [org.avmedia.gshockapi.io.WorkoutReadTrigger.OPENED_EVERY_MS] ago. Without [page] the
+     * hold of [holdHourlyWorkoutCheck] counts. True when a look started. Quiet: an automatic read.
+     */
+    fun lookForWorkouts(page: Boolean): Boolean = link.transfers.workouts.opened(page)
+
+    /**
+     * Holds back this watch's workout look without the flag after a LifeLog read while [reason] (given this watch's
+     * address, else its link's key) says why (words for the log); null lets it run. Workouts the watch flags are read anyway.
      */
     fun holdHourlyWorkoutCheck(reason: (watch: String) -> String?) {
         link.transfers.workouts.hourlyHold = { reason(watchId()) }
+    }
+
+    /**
+     * While [open] is true (the app is open, a person may look for a workout) this watch's workout look without the
+     * flag is due once an hour, else three times a day ([org.avmedia.gshockapi.io.WorkoutReadTrigger]).
+     */
+    fun workoutLookWhileOpen(open: () -> Boolean) {
+        link.transfers.workouts.appOpen = open
     }
 
     /** This watch's address, else its link's key. */

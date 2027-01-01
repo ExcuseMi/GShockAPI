@@ -26,6 +26,10 @@ object H5600WorkoutIO {
         get() = reader.hourlyHold
         set(value) { reader.hourlyHold = value }
 
+    var appOpen: () -> Boolean
+        get() = reader.appOpen
+        set(value) { reader.appOpen = value }
+
     val workouts: SharedFlow<WorkoutSession> get() = reader.workouts
     val status: StateFlow<String?> get() = reader.status
     val lastError: String? get() = reader.lastError
@@ -35,6 +39,8 @@ object H5600WorkoutIO {
     internal var watch: () -> String
         get() = reader.watch
         set(value) { reader.watch = value }
+
+    internal fun lookedAt(ms: Long) = reader.lookedAt(ms)
 
     internal var clock: () -> Long
         get() = reader.clock
@@ -66,6 +72,8 @@ object H5600WorkoutIO {
     fun onSetupDone(condition: List<Int>) = reader.onSetupDone(condition)
 
     fun afterRead(condition: ByteArray?, nowMs: Long = System.currentTimeMillis()) = reader.afterRead(condition, nowMs)
+
+    fun opened(page: Boolean, nowMs: Long = System.currentTimeMillis()): Boolean = reader.opened(page, nowMs)
 
     internal fun resetBackoff() = reader.resetBackoff()
 

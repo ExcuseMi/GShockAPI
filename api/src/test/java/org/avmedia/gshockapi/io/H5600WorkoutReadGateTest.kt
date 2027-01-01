@@ -56,6 +56,7 @@ class H5600WorkoutReadGateTest {
         H5600WorkoutIO.setupWaitMs = ConnectionSetup.SETUP_WAIT_MS
         H5600WorkoutIO.resetBackoff()
         H5600WorkoutIO.hourlyHold = { null }
+        H5600WorkoutIO.appOpen = { false }
         singleSetup.reset()
     }
 
@@ -71,12 +72,64 @@ class H5600WorkoutReadGateTest {
         H5600WorkoutIO.afterRead(noFlag, now + 60_000)
         delay(200)
         val lines = TestLog.recentEvents().drop(before)
-        assertEquals(lines.toString(), 1, lines.count { it.contains("hourly check held back (quiet night, index 6 is 0)") })
+        assertEquals(lines.toString(), 1, lines.count { it.contains("look without the flag held back (quiet night, index 6 is 0)") })
         assertTrue(lines.toString(), lines.none { it.contains("Workout read asked") })
         val flagged = noFlag.copyOf().also { it[WorkoutReadTrigger.FLAG_POSITION] = 1 }
         H5600WorkoutIO.afterRead(flagged, now + 120_000)
         delay(400)
         assertTrue(TestLog.recentEvents().drop(before).any { it.contains("Workout read after the LifeLog read: 0x28 index 6 is 1") })
+    }
+
+    /**
+     * Without the flag a read looks for workouts three times a day, and once an hour while the app is open. Field: 196
+     * hourly looks in 18 days found nothing, 15 s each at the short interval.
+     */
+    @Test fun withoutTheFlagALookComesEveryEightHoursAndHourlyWhileTheAppIsOpen() = runBlocking {
+        H5600WorkoutIO.watch = { "CC:CC:CC:CC:CC:04" }
+        H5600WorkoutIO.setupWaitMs = 50L
+        val noFlag = byteArrayOf(0x28, 6, 0x17, 0, 0, 0xFA.toByte(), 0, 0, 4, 0)
+        val last = now
+        H5600WorkoutIO.lookedAt(last)
+        val hour = 3_600_000L
+        fun looksAfter(at: Long): Int {
+            val before = TestLog.recentEvents().size
+            H5600WorkoutIO.afterRead(noFlag, at)
+            return TestLog.recentEvents().drop(before).count { it.contains("look without the flag (index 6 is 0") }
+        }
+        assertEquals("an hour later, the app not open: no look", 0, looksAfter(last + hour + 1))
+        assertEquals("seven hours later: no look", 0, looksAfter(last + 7 * hour))
+        H5600WorkoutIO.appOpen = { true }
+        assertEquals("not within the hour, open or not", 0, looksAfter(last + hour - 1))
+        assertEquals("the app is open and the last look over an hour ago", 1, looksAfter(last + hour + 1))
+        H5600WorkoutIO.appOpen = { false }
+        delay(300)
+        assertEquals("eight hours later", 1, looksAfter(last + 8 * hour))
+        delay(300)
+    }
+
+    /** Opening the app or the Workouts page looks at once when the last look is over ten minutes old; in the app's hold (the quiet night) only the page does. */
+    @Test fun openingTheAppOrTheWorkoutsPageLooksAtOnce() = runBlocking {
+        H5600WorkoutIO.watch = { "CC:CC:CC:CC:CC:05" }
+        H5600WorkoutIO.setupWaitMs = 50L
+        val last = now
+        H5600WorkoutIO.lookedAt(last)
+        val min = 60_000L
+        fun lines(block: () -> Boolean): Pair<Boolean, List<String>> {
+            val before = TestLog.recentEvents().size
+            val started = block()
+            return started to TestLog.recentEvents().drop(before)
+        }
+        assertEquals("five minutes after the last look: none", false, lines { H5600WorkoutIO.opened(page = true, nowMs = last + 5 * min) }.first)
+        val (app, said) = lines { H5600WorkoutIO.opened(page = false, nowMs = last + 11 * min) }
+        assertTrue(said.toString(), app && said.any { it.contains("look without the flag (the app was opened, the last one over 10 min ago)") })
+        delay(300)
+        H5600WorkoutIO.lookedAt(last)
+        H5600WorkoutIO.hourlyHold = { "quiet night" }
+        val (held, why) = lines { H5600WorkoutIO.opened(page = false, nowMs = last + 11 * min) }
+        assertTrue(why.toString(), !held && why.any { it.contains("held back (quiet night, the app was opened)") } && why.none { it.contains("Workout read asked") })
+        val (page, words) = lines { H5600WorkoutIO.opened(page = true, nowMs = last + 11 * min) }
+        assertTrue(words.toString(), page && words.any { it.contains("look without the flag (the Workouts page was opened") })
+        delay(300)
     }
 
     @Test fun noWorkoutRequestBeforeTheWatchSentItsSetupDone() = runBlocking {

@@ -327,7 +327,8 @@ class LinkRawSettings internal constructor(private val watchLink: WatchLink) {
         val pending = Pending(key, code, accept)
         synchronized(lock) { if (asked[key]?.deferred?.isActive != true) asked[key] = pending }
         try {
-            return watchLink.fast.hold("settings read") { exchange(request, key, code, timeoutMs, join, pending) }
+            // Light: one read asks no short interval, only a long row of them does ([org.avmedia.gshockapi.link.LinkSpeedHold.LIGHT_ROW]).
+            return watchLink.fast.hold("settings read", light = true) { exchange(request, key, code, timeoutMs, join, pending) }
         } finally {
             // Readers that joined a read that ended without its request going out make their own.
             if (pending.deferred.isActive) pending.deferred.completeExceptionally(NoAnswer(code))
