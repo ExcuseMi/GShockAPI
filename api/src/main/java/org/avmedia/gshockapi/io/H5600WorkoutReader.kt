@@ -156,6 +156,24 @@ class H5600WorkoutReader internal constructor(private val link: WatchLink) {
         scope.launch { download() }
     }
 
+    /**
+     * The app, or its Workouts page ([page]), was opened: a look now, flag or not, when the last one ended over
+     * [WorkoutReadTrigger.OPENED_EVERY_MS] ago. Without [page] the app's hold counts ([hourlyHold]: the quiet night).
+     * An automatic read: it says nothing on a page, waits for its turn and leaves a busy watch alone. True when it started.
+     */
+    fun opened(page: Boolean, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (sink == null || isActive) return false
+        if (!WorkoutReadTrigger.hourlyDue(lastCheckMs, nowMs, WorkoutReadTrigger.OPENED_EVERY_MS)) return false
+        val what = if (page) "the Workouts page was opened" else "the app was opened"
+        if (!page) runCatching { hourlyHold() }.getOrNull()?.let { held ->
+            if (heldSaid.put(watch(), held) != held) log("Workout read: look without the flag held back ($held, $what)")
+            return false
+        }
+        log("Workout read: look without the flag ($what, " + (if (lastCheckMs == null) "the first since the app started" else "the last one over ${WorkoutReadTrigger.OPENED_EVERY_MS / 60_000L} min ago") + ")")
+        scope.launch { download() }
+        return true
+    }
+
     /** A test seam for the back-off. */
     @Volatile internal var clock: () -> Long = System::currentTimeMillis
 

@@ -292,6 +292,93 @@ class SyncSpeedTest {
         assertEquals(listOf(true), gatt.asks.toList())
     }
 
+    /** A page a person opened and waits for: its second read asks, a lone read back does not; background reads stay as they are. */
+    @Test fun aPageAPersonOpenedAsksAtItsSecondRead() = runBlocking {
+        val (link, gatt) = link(followsAsks = false)
+        var looks = true
+        link.api.pageReads { looks }
+        link.rawSettings.readFrame(0x13)
+        assertEquals("one read asks nothing", emptyList<Boolean>(), gatt.asks.toList())
+        link.rawSettings.readFrame(0x42)
+        assertEquals("the second of the row asks", listOf(true), gatt.asks.toList())
+        waitUntil("the stretch ended", ms = 5_000) { !link.fast.held }
+        gatt.asks.clear()
+        looks = false
+        for (code in listOf(0x13, 0x42, 0x41)) link.rawSettings.readFrame(code, fresh = true)
+        assertEquals("nobody looks: a few reads ask nothing", emptyList<Boolean>(), gatt.asks.toList())
+    }
+
+    /** The switch back to the way of before: every settings read asks at once. */
+    @Test fun withTheSwitchOfBeforeEveryReadAsks() = runBlocking {
+        val (link, gatt) = link(followsAsks = false)
+        LinkSpeedHold.everyReadAsks = true
+        try {
+            link.rawSettings.readFrame(0x13)
+            assertEquals(listOf(true), gatt.asks.toList())
+        } finally {
+            LinkSpeedHold.everyReadAsks = false
+        }
+    }
+
+    /** A series of settings written (read, write, read back each): the writes count in the row, so it asks at the 8th setting and not the 11th. */
+    @Test fun writesCountInARowOfSettings() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 100, log = {})
+        suspend fun setting() { hold.hold("settings read", light = true) { }; hold.onWrite(); hold.hold("settings read", light = true) { } }
+        repeat(6) { setting() }
+        assertEquals("18 in the row", emptyList<Boolean>(), gatt.asks.toList())
+        setting()
+        assertEquals("the read back of the 7th is number 21", listOf(true), gatt.asks.toList())
+    }
+
+    /** Work that goes by the clock (a wake-up that rings) keeps the short interval: asked at once, again while the link is long, until closed. */
+    @Test fun aKeptShortIntervalIsAskedAgainUntilItIsClosed() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        val lines = CopyOnWriteArrayList<String>()
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 50, log = { lines += it }, reaskMs = 40)
+        val kept = hold.keep("wake-up", maxMs = 60_000)
+        assertEquals("asked at once", listOf(true), gatt.asks.toList())
+        waitUntil("asked again while the link stays long", ms = 3_000) { gatt.asks.size >= 3 }
+        gatt.intervalMs = 15.0
+        delay(100)
+        val asked = gatt.asks.size
+        delay(200)
+        assertEquals("the link is short: nothing more asked", asked, gatt.asks.size)
+        assertTrue(hold.held)
+        kept.close()
+        waitUntil("let go after it was closed", ms = 3_000) { !hold.held }
+        // Closed twice: another holder's hold is not taken.
+        hold.acquire("time sync")
+        kept.close()
+        delay(150)
+        assertTrue("the time sync still holds", hold.held)
+        hold.release()
+    }
+
+    /** A kept interval nobody closes (the alarm's process was stopped in the middle) ends by itself at its longest time. */
+    @Test fun aKeptShortIntervalEndsByItselfAtItsLongestTime() = runBlocking {
+        val gatt = IntervalGatt(scope, followsAsks = false)
+        val lines = CopyOnWriteArrayList<String>()
+        val hold = LinkSpeedHold({ gatt }, scope, graceMs = 50, log = { lines += it }, reaskMs = 40)
+        val kept = hold.keep("wake-up", maxMs = 200)
+        assertTrue(hold.held)
+        waitUntil("let go by itself", ms = 3_000) { !hold.held }
+        assertTrue(lines.toString(), lines.any { it.startsWith("Link: the short interval is not kept for the wake-up any more (its longest time") })
+        hold.acquire("time sync")
+        kept.close()
+        delay(150)
+        assertTrue("closing after the time takes nobody's hold", hold.held)
+        hold.release()
+    }
+
+    /** The tide transfer asks for the short interval itself: the setting read before it asks for none any more. */
+    @Test fun theTideTransferAsksItself() = runBlocking {
+        val (link, gatt) = link(followsAsks = false)
+        val sending = scope.async { runCatching { link.transfers.tide.send(ByteArray(16)) } }
+        waitUntil("the tide transfer asked", ms = 5_000) { gatt.asks.toList() == listOf(true) }
+        sending.cancel()
+    }
+
     @Test fun theHoldIsCountedAndLetBackOnce() = runBlocking {
         val gatt = IntervalGatt(scope, followsAsks = false)
         gatt.intervalMs = 15.0

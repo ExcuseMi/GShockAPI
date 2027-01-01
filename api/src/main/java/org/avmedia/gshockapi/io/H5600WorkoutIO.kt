@@ -73,6 +73,8 @@ object H5600WorkoutIO {
 
     fun afterRead(condition: ByteArray?, nowMs: Long = System.currentTimeMillis()) = reader.afterRead(condition, nowMs)
 
+    fun opened(page: Boolean, nowMs: Long = System.currentTimeMillis()): Boolean = reader.opened(page, nowMs)
+
     internal fun resetBackoff() = reader.resetBackoff()
 
     suspend fun download(userAsked: Boolean = false): WorkoutRunResult? = reader.download(userAsked)

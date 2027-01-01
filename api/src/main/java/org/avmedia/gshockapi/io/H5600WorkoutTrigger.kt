@@ -29,6 +29,9 @@ object WorkoutReadTrigger {
      * [hourly] false: only flagged workouts are read, the look without the flag waits (the app holds it back).
      * [everyMs]: the time between two such looks ([CHECK_EVERY_MS], or [OPEN_EVERY_MS] while the app is open).
      */
+    /** Opening the app or its Workouts page looks at once when the last look ended this long ago. */
+    const val OPENED_EVERY_MS = 10 * 60_000L
+
     fun shouldDownload(flag: Int?, lastCheckMs: Long?, nowMs: Long, hourly: Boolean = true, everyMs: Long = CHECK_EVERY_MS): Boolean =
         waiting(flag) || (hourly && hourlyDue(lastCheckMs, nowMs, everyMs))
 
