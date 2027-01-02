@@ -335,4 +335,16 @@ class H5600SleepDecoderTest {
         b.putFloat(8, -20f)
         assertEquals(-20f, H5600SleepDecoder.decode(null, r).night!!.ansCharge!!, 0f)
     }
+
+    /** The first nights after a reset: no usual beat interval yet (all ones), and 160 where the usual heart rate goes. */
+    @Test
+    fun withoutAUsualBeatIntervalThereIsNoUsualHeartRate() {
+        val r = recoveryNight()
+        r[13] = 160.toByte()
+        r[16] = 0xFF.toByte(); r[17] = 0xFF.toByte()
+        val n = H5600SleepDecoder.decode(null, r).night!!
+        assertNull(n.beatIntervalBaselineMs)
+        assertNull(n.heartRateBaseline)
+        assertEquals(52, n.heartRateNight)
+    }
 }

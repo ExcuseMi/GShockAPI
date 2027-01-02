@@ -182,7 +182,8 @@ object H5600SleepDecoder {
             remMinutes = minutes(42),
             awakeMinutes = u8(40),
             heartRateNight = u8(12)?.takeIf { it in 20..250 },
-            heartRateBaseline = u8(13)?.takeIf { it in 20..250 },
+            // Worked out by the watch from the usual beat interval: without one the byte holds a leftover (160), not a rate.
+            heartRateBaseline = u8(13)?.takeIf { it in 20..250 && u16(16) != null },
             heartRateVariability = u16(18),
             breathingRate = float(22),
             breathingBaseline = float(26),
