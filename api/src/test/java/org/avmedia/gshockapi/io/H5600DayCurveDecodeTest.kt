@@ -14,6 +14,7 @@ import org.junit.Test
  */
 class H5600DayCurveDecodeTest {
     private val zone = ZoneOffset.ofHours(1)
+    private val day = LocalDate.of(2025, 3, 14)
 
     private fun le16(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte())
     private fun le32(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
@@ -119,16 +120,17 @@ class H5600DayCurveDecodeTest {
         val times = byteArrayOf(0x30, 0x09, 0x05, 0x11, 0x59, 0x14) + ByteArray(42) { 0xFE.toByte() }
         val body = byteArrayOf(0x5B) + ByteArray(9) { 0xFE.toByte() } + byteArrayOf(0x60) + le16(3) + le16(2) + byteArrayOf(0x62) + ByteArray(21) +
             byteArrayOf(0x61) + times + byteArrayOf(0) + byteArrayOf(0x5E) + le16(150) + le16(50) + le16(58)
-        assertEquals(listOf(java.time.LocalTime.of(9, 30), java.time.LocalTime.of(11, 5), java.time.LocalTime.of(14, 59)), H5600CurrentValues.stepReminders(body))
+        assertEquals(listOf(java.time.LocalTime.of(9, 30), java.time.LocalTime.of(11, 5), java.time.LocalTime.of(14, 59)), H5600CurrentValues.stepReminders(body, day, ZoneOffset.UTC))
         val cv = frame(0x65, body)
         val data = H5600HealthDecoder.decode(notifications(header(), cv), mapOf(0x65 to cv.size), zone)!!
-        assertEquals(3, data.h5600!!.stepReminders.size)
+        // The read is at UTC+1: the times are on its wall clock.
+        assertEquals(listOf(java.time.LocalTime.of(10, 30), java.time.LocalTime.of(12, 5), java.time.LocalTime.of(15, 59)), data.h5600!!.stepReminders)
     }
 
     @Test
     fun aStepReminderPairIsTheMinuteFirstThenTheHour() {
         fun read(vararg pairs: Int) =
-            H5600CurrentValues.stepReminders(byteArrayOf(0x61) + pairs.map { it.toByte() }.toByteArray() + ByteArray(49 - pairs.size) { 0xFE.toByte() })
+            H5600CurrentValues.stepReminders(byteArrayOf(0x61) + pairs.map { it.toByte() }.toByteArray() + ByteArray(49 - pairs.size) { 0xFE.toByte() }, day, ZoneOffset.UTC)
         // Both bytes could be an hour: only the order tells 18:03 from 03:18.
         assertEquals(listOf(java.time.LocalTime.of(18, 3)), read(0x03, 0x18))
         // A minute of 24 or more is a time too, in the order of the day.
@@ -138,10 +140,10 @@ class H5600DayCurveDecodeTest {
     @Test
     fun noStepReminderTimeComesFromNoDataOrFromAPairThatIsNoTime() {
         val body = currentValues(ByteArray(9) { 0xFE.toByte() })
-        assertTrue(H5600CurrentValues.stepReminders(body).isEmpty())
+        assertTrue(H5600CurrentValues.stepReminders(body, day, ZoneOffset.UTC).isEmpty())
         // Hour 24, minute 60, a digit above 9: left out; 08:00 stays.
         val bad = byteArrayOf(0x61, 0x00, 0x24, 0x60, 0x10, 0x00, 0x1A, 0x00, 0x08) + ByteArray(41) { 0xFE.toByte() }
-        assertEquals(listOf(java.time.LocalTime.of(8, 0)), H5600CurrentValues.stepReminders(bad))
-        assertTrue(H5600CurrentValues.stepReminders(null).isEmpty())
+        assertEquals(listOf(java.time.LocalTime.of(8, 0)), H5600CurrentValues.stepReminders(bad, day, ZoneOffset.UTC))
+        assertTrue(H5600CurrentValues.stepReminders(null, day, ZoneOffset.UTC).isEmpty())
     }
 }

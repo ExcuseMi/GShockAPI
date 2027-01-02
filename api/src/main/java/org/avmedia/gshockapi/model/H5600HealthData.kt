@@ -57,7 +57,7 @@ data class H5600HealthData(
      * the last read.
      */
     val minuteStates: List<MinuteState> = emptyList(),
-    /** The times the watch gave its step reminder on the read's day (watch local time), in order. */
+    /** The times the watch gave its step reminder on the read's day, on the wall clock of the zone the decoder was given, in order. */
     val stepReminders: List<java.time.LocalTime> = emptyList(),
 )
 
@@ -126,7 +126,7 @@ data class ClosedDay(
     val goalPercent: Int?,
     val activity: ActivitySeconds?,
     val heartRate: HeartRateSummary?,
-    /** The times the watch gave its step reminder that day (watch local time), in order. */
+    /** The times the watch gave its step reminder that day, on the wall clock, in order. */
     val stepReminders: List<java.time.LocalTime> = emptyList(),
 )
 

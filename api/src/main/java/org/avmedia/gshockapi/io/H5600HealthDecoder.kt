@@ -45,7 +45,7 @@ import java.time.ZoneOffset
  *   still and 0x20 for one it was not (other codes are not known and are passed on as they are).
  * - Closed days (0x63) are records of [CLOSED_DAY_BYTES] each, decoded by [closedDays].
  * - Group 0x61 (in 0x65 and in each closed day) holds 24 (minute, hour) BCD pairs, the minute first: the
- *   times of the day's step reminders.
+ *   UTC times of the day's step reminders, given on the wall clock ([H5600CurrentValues.reminderTimes]).
  */
 @RequiresApi(Build.VERSION_CODES.O)
 object H5600HealthDecoder {
@@ -353,7 +353,7 @@ object H5600HealthDecoder {
             warnings += "watch active time (${activity.activeSeconds} s) differs from its running, walking, cycling, " +
                 "sitting and other parts"
         }
-        val closed = closedDays(frameBody(stream, spans, TAG_CLOSED_DAYS))
+        val closed = closedDays(frameBody(stream, spans, TAG_CLOSED_DAYS), zone)
 
         val health =
             H5600HealthData(
@@ -377,7 +377,7 @@ object H5600HealthDecoder {
                     ).copy(cardioNow = H5600CurrentValues.cardio(currentStats, localTime.toLocalDate())),
                 heartRateSlots = heartRateSlots(stream, spans, utcTime, zone),
                 minuteStates = minuteStates(stream, spans, utcTime, zone),
-                stepReminders = H5600CurrentValues.stepReminders(currentStats),
+                stepReminders = H5600CurrentValues.stepReminders(currentStats, localTime.toLocalDate(), zone),
                 dailySummary = closed.lastOrNull()?.let { d ->
                     d.steps?.let { DailySummary(it.toLong(), (d.energyKcal ?: 0).toLong(), null) }
                 },
@@ -667,17 +667,20 @@ object H5600HealthDecoder {
 
     /**
      * Section 0x63: one [CLOSED_DAY_BYTES] record per day the watch has closed, oldest first. A record whose date is no
-     * date is left out; a group whose tag is not in its place comes out as null.
+     * date is left out; a group whose tag is not in its place comes out as null. Its date is the local day;
+     * the step reminders are on the wall clock of [zone], or of the record's zone byte when that is another
+     * ([H5600CurrentValues.zoneOf]).
      */
-    fun closedDays(body: ByteArray?): List<ClosedDay> {
+    fun closedDays(body: ByteArray?, zone: ZoneId = ZoneOffset.UTC): List<ClosedDay> {
         if (body == null) return emptyList()
         return (0 until body.size / CLOSED_DAY_BYTES).mapNotNull { i ->
-            closedDay(body.copyOfRange(i * CLOSED_DAY_BYTES, (i + 1) * CLOSED_DAY_BYTES))
+            closedDay(body.copyOfRange(i * CLOSED_DAY_BYTES, (i + 1) * CLOSED_DAY_BYTES), zone)
         }.sortedBy { it.date }
     }
 
-    private fun closedDay(r: ByteArray): ClosedDay? {
+    private fun closedDay(r: ByteArray, zone: ZoneId): ClosedDay? {
         val date = Bcd.date(r, 0) ?: return null
+        val zoneByte = r[3].toInt().takeIf { it != -1 && it != -2 }
         val b = ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN)
 
         fun u32(at: Int) = (b.getInt(at).toLong() and 0xFFFFFFFFL).takeIf { it < 0xFFFFFFFEL }
@@ -693,7 +696,7 @@ object H5600HealthDecoder {
         val hr = CLOSED_HEART_RATE_AT
         return ClosedDay(
             date = date,
-            zoneQuarterHours = r[3].toInt().takeIf { it != -1 && it != -2 },
+            zoneQuarterHours = zoneByte,
             energyKcal = energy,
             steps = if (steps) u32(CLOSED_STEPS_AT + 1)?.toInt()?.takeIf { it <= MAX_DAY_STEPS } else null,
             stepGoal = if (steps) u32(CLOSED_STEPS_AT + 5)?.toInt()?.takeIf { it in StepGoalCodec.MIN_STEPS..StepGoalCodec.MAX_STEPS } else null,
@@ -702,7 +705,9 @@ object H5600HealthDecoder {
             heartRate = if (tag(hr, CLOSED_HEART_RATE_TAG)) {
                 HeartRateSummary(maxBpm = validBpm(r, hr + 1), minBpm = validBpm(r, hr + 3), restingBpm = validBpm(r, hr + 5))
             } else null,
-            stepReminders = if (tag(CLOSED_REMINDERS_AT, CLOSED_REMINDERS_TAG)) H5600CurrentValues.reminderTimes(r, CLOSED_REMINDERS_AT + 1) else emptyList(),
+            stepReminders = if (tag(CLOSED_REMINDERS_AT, CLOSED_REMINDERS_TAG)) {
+                H5600CurrentValues.reminderTimes(r, CLOSED_REMINDERS_AT + 1, date, H5600CurrentValues.zoneOf(date, zoneByte, zone))
+            } else emptyList(),
         )
     }
 
